@@ -1,0 +1,16 @@
+nodes,method,iterations,median_ns_per_iteration
+1,graph,8208,2645.833
+1,scalars,100000,1.320
+1,manual,100000,1.980
+16,graph,528,2975.379
+16,scalars,100000,1.320
+16,manual,100000,1.980
+128,graph,80,8025.000
+128,scalars,100000,1.320
+128,manual,100000,1.980
+1024,graph,24,43916.667
+1024,scalars,100000,1.330
+1024,manual,100000,1.990
+8192,graph,17,380352.941
+8192,scalars,100000,1.320
+8192,manual,100000,1.980

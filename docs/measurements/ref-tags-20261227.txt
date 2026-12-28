@@ -1,0 +1,18 @@
+Vec3 sizeof=12 align=4, y offset=4, low 3 bits of array element addresses: 0 4 0 4
+Vec3.y low bits=4; Bytes.b low bits=1
+N=1024 passes=4096 samples=31 checksum=2801ab7ea612ea8
+raw    0.1845 ns/read (1.000x raw) q1=0.1841 q3=0.1900
+low2   0.2060 ns/read (1.116x raw) q1=0.2027 q3=0.2246
+low3   0.2038 ns/read (1.105x raw) q1=0.2024 q3=0.2103
+high3  0.2034 ns/read (1.102x raw) q1=0.2024 q3=0.2091
+tag-fast 0.5050 ns/read (2.736x raw) q1=0.5021 q3=0.5388
+all-desc 0.5107 ns/read (2.767x raw) q1=0.5021 q3=0.5262
+1%-desc 0.5591 ns/read (3.030x raw) q1=0.5343 q3=0.5796
+N=1048576 passes=4 samples=31 checksum=26fa8cf07046dde6
+raw    1.8454 ns/read (1.000x raw) q1=1.7321 q3=2.1822
+low2   2.0306 ns/read (1.100x raw) q1=1.8666 q3=2.4111
+low3   2.0547 ns/read (1.113x raw) q1=1.8513 q3=2.3172
+high3  1.9844 ns/read (1.075x raw) q1=1.8609 q3=2.1298
+tag-fast 2.8749 ns/read (1.558x raw) q1=2.5005 q3=3.1846
+all-desc 7.9253 ns/read (4.295x raw) q1=7.4363 q3=9.2916
+1%-desc 3.1483 ns/read (1.706x raw) q1=2.9027 q3=3.3329

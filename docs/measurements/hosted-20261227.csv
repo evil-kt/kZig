@@ -1,0 +1,7 @@
+target,bytes,result
+aarch64-linux-musl,170640,qemu-linux
+aarch64-macos,201600,native
+aarch64-windows-gnu,416256,linked
+x86_64-linux-musl,178304,qemu-linux
+x86_64-macos,154171,rosetta
+x86_64-windows-gnu,471040,linked

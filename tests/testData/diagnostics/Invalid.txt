@@ -1,0 +1,1 @@
+Invalid.kt:7:16: error: [FIR] expected non-null C-compatible type in C signature of invalid

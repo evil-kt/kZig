@@ -1,0 +1,29 @@
+<idea-plugin>
+    <id>org.kzig.inlays</id>
+    <name>kZig Build Hints</name>
+    <vendor>kZig</vendor>
+    <version>0.1.0-dev</version>
+    <description>Shows layouts, implicit C struct constraints, reference offsets and escape summaries from a matching kZig build.</description>
+    <idea-version since-build="263"/>
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
+    <depends>org.jetbrains.kotlin</depends>
+    <extensions defaultExtensionNs="org.jetbrains.kotlin">
+        <supportsKotlinPluginMode supportsK1="false" supportsK2="true"/>
+    </extensions>
+    <applicationListeners>
+        <listener class="org.kzig.idea.BuildIndexListener"
+                  topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
+    </applicationListeners>
+    <extensions defaultExtensionNs="com.intellij">
+        <codeInsight.declarativeInlayProvider
+            language="kotlin"
+            implementationClass="org.kzig.idea.BuildHintsProvider"
+            providerId="org.kzig.build"
+            bundle="messages.KZigBundle"
+            nameKey="hints.name"
+            descriptionKey="hints.description"
+            group="TYPES_GROUP"
+            isEnabledByDefault="true"/>
+    </extensions>
+</idea-plugin>

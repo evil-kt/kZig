@@ -1,0 +1,10 @@
+1/1 task_bench.test.suspension roots...
+policy,tasks,bytes_per_slot,register_ns,retire_half_ns,collect_ns
+array,128,16,83,42,416
+anchor,128,40,208,83,375
+array,8192,16,3667,2584,28041
+anchor,8192,40,13000,7375,27375
+array,65536,16,29334,25208,132750
+anchor,65536,40,101708,82875,117375
+OK
+All 1 tests passed.

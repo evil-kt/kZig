@@ -1,0 +1,16 @@
+# Keep the compiler, runtime and checked-in snapshots byte-stable on checkout.
+* text=auto eol=lf
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+*.jar binary
+
+# Measurement and audit exports retain their original line endings and BOMs.
+*.csv -text diff whitespace=cr-at-eol
+
+# Kotlin source slices retain upstream whitespace for byte-for-byte verification.
+sdk/core/src/common/** linguist-vendored whitespace=-blank-at-eol
+sdk/core/src/actual/native/** linguist-vendored whitespace=-blank-at-eol
+sdk/core/src/actual/shared/** linguist-vendored whitespace=-blank-at-eol
+sdk/core/upstream/** linguist-vendored
+sdk/core/src/actual/kotlin/collections/PrimitiveArrays.kt linguist-generated
+sdk/core/src/actual/kotlin/math/Machine.kt linguist-generated

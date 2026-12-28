@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kZig · Kotlin 2.5.0 标准库移植清单</title>
+<style>
+:root{--ink:#142a33;--muted:#516871;--thin:#dde5e7;--teal:#126b60;--green:#e5f5ed;--rust:#924311;--blue:#315589;--white:white;--base:#f1f5f6}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--base);font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+main,header>div{max-width:1520px;margin:auto;padding:0 4vw}header{background:#112f3b;color:#fff;border-top:5px solid #4bc0a1}header>div{padding-top:24px;padding-bottom:27px}
+h1{font-weight:630;font-size:clamp(22px,2.8vw,34px);letter-spacing:.012em;line-height:1.4;margin:8px 0}
+p{margin:.35em 0}header p{color:#cfdee4;max-width:920px}.meta{display:flex;align-items:center;justify-content:space-between;gap:14px;color:#96dcc7;font:600 13px/1.6 ui-monospace,monospace}
+.meta span:last-child{font-size:12px;color:#bfced4;letter-spacing:.02em}
+#views{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding:20px 0 12px}
+.scope{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:18px 0 0;color:var(--muted)}
+.scope select{max-width:100%;font-weight:550;color:var(--ink)}.scope label{font-weight:550}
+.scope + #views{padding-top:12px}
+button,select,input{font:inherit;color:inherit}button,select{cursor:pointer}button{border:1px solid var(--thin);border-radius:7px;background:white;padding:6px 13px}
+button:hover:not([disabled]),button:focus-visible{background:#edf9f6;border-color:var(--teal)}
+button:disabled{cursor:default;opacity:.5}
+#views button{text-align:left;padding:13px 16px;color:var(--muted);line-height:1.55;white-space:nowrap}
+#views button strong{display:block;font-size:26px;font-variant-numeric:tabular-nums;font-weight:640;color:var(--ink)}
+#views button[aria-pressed=true]{background:var(--teal);color:#e2fff7;border-color:var(--teal)}
+#views button[aria-pressed=true] strong{color:white}
+#intro{color:var(--muted);font-size:13px;margin:2px 0 15px}.toolbar{display:grid;grid-template-columns:minmax(205px,1.9fr) minmax(150px,1fr) minmax(135px,1fr) auto auto;gap:9px;margin-bottom:13px}
+select,input{background:white;height:41px;padding:7px 11px;border:1px solid #c8d6da;border-radius:7px;min-width:0}
+:focus-visible{outline:3px solid #5abfa6;outline-offset:2px}.toolbar button:last-child{background:#153b48;color:white}
+.workspace{display:grid;grid-template-columns:minmax(0, 1.72fr) minmax(320px,1fr);align-items:start;gap:16px}
+.panel{border:1px solid var(--thin);border-radius:10px;background:var(--white);overflow:hidden;min-width:0}
+.bar{display:flex;justify-content:space-between;align-items:center;padding:11px 16px;color:var(--muted);gap:12px;flex-wrap:wrap}
+.bar button{padding:3px 9px}.bar div{display:flex;align-items:center;gap:12px}table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{font-size:12px;text-align:left;background:#f7fafb;color:var(--muted);font-weight:550}td,th{border-top:1px solid var(--thin);padding:10px 14px;overflow-wrap:anywhere}
+td:nth-child(2),th:nth-child(2){width:26%}td:nth-child(3),th:nth-child(3){width:16%;text-align:right;font-variant-numeric:tabular-nums}
+tbody tr{cursor:pointer}tbody tr:hover{background:#f7faf9}tbody tr.selected{background:#ecf7f3;box-shadow:inset 3px 0 0 #1e917b}
+code,.mono,.sig{font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+.sig{padding:0;border:0;background:transparent;display:block;text-align:left;font-weight:600;color:#133f4b;overflow-wrap:anywhere}
+.small{display:block;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.badge{display:inline-block;border-radius:5px;font-size:12px;padding:2px 6px;color:var(--teal);background:var(--green);overflow-wrap:anywhere}
+.rust{background:#fff1e4;color:var(--rust)}.blue{background:#edf3fc;color:var(--blue)}
+aside{position:sticky;top:8px;padding:18px 20px;max-height:calc(100vh - 20px);overflow-y:auto!important;scrollbar-width:thin}
+aside h2{font-weight:600;font-size:17px;margin:0 0 6px;overflow-wrap:anywhere}aside .signature{border:1px solid var(--thin);padding:12px 13px;border-radius:6px;background:#f7f9fa;margin:10px 0}
+aside h3{margin:17px 0 5px;font-size:13px;font-weight:600;color:var(--muted)}aside a{display:block;text-decoration:none;color:#075f92;overflow-wrap:anywhere;margin:4px 0}aside a:hover{text-decoration:underline}
+.note{color:#24494a;background:#eff8f6;padding:11px 13px;border-left:3px solid var(--teal);margin:14px 0;overflow-wrap:anywhere}
+.taglist{display:flex;gap:5px;flex-wrap:wrap}.taglist button{padding:2px 6px;font:12px ui-monospace,monospace;color:var(--teal)}
+details{border-top:1px solid var(--thin);padding-top:12px;margin-top:12px}summary{cursor:pointer;color:#1c5e62;font-weight:600}
+.member{padding:7px 0;border-bottom:1px dashed var(--thin)}.empty{text-align:center;padding:36px 16px;color:var(--muted)}footer{padding:20px 2px 40px;color:var(--muted);font-size:12px}footer p{max-width:1000px}
+@media(max-width:960px){.workspace{grid-template-columns:1fr}aside{position:static;max-height:none}#views{gap:6px}#views button{padding:10px 7px;font-size:12px}#views button strong{font-size:21px}.toolbar{grid-template-columns:1fr 1fr auto auto}.toolbar input{grid-column:1/-1}.meta span:last-child{display:none}}
+@media(max-width:570px){#views{grid-template-columns:repeat(3,minmax(0,1fr))}.toolbar{grid-template-columns:1fr 1fr}.toolbar button{font-size:13px}td,th{padding:8px 7px}.bar{padding:9px}.sig{font-size:12px}td:nth-child(3),th:nth-child(3){width:15%}.workspace{display:flex;flex-direction:column}.panel{width:100%}aside{padding:14px}}
+</style></head>
+<body><header><div><div class="meta"><span>kZig / SDK  ·  Kotlin 2.5.0</span><span>v2.5.0  /  9e595e8c8769  /  本地源码审计</span></div>
+<h1>标准库移植清单</h1>
+<p>以 commonMain 为起点，依次接入非 JVM、Native/Wasm、Native/WASI 共享源码。按声明定位剩余契约、查看上游实现和原生测试记录。</p></div></header>
+<main><div class="scope">
+<label for="stage">引入到哪一层</label>
+<select id="stage">
+<option value="0">1 · 仅 commonMain</option>
+<option value="1">2 · 加入 commonNonJvmMain</option>
+<option value="2">3 · 再加入 nativeWasmMain</option>
+<option value="3" selected>4 · 再加入 nativeWasmWasiMain</option>
+</select>
+<span id="delta" class="small"></span></div>
+<nav id="views" aria-label="审计范围"></nav>
+<p id="intro"></p>
+<section class="toolbar" aria-label="查找">
+<input id="query" type="search" autocomplete="off" aria-label="按函数、类型、包、文件或编号搜索" placeholder="搜索函数、类型、文件名或编号">
+<select id="packages" aria-label="选择包"></select><select id="groups" aria-label="选择分组"></select>
+<button id="clear" type="button">重置</button><button id="csv" type="button">导出所选 CSV</button></section>
+<div class="workspace">
+<section class="panel" id="results">
+<div class="bar"><span id="count" aria-live="polite"></span><div><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></div>
+<table><thead><tr><th>声明</th><th id="category"></th><th id="quantity"></th></tr></thead><tbody id="rows"></tbody></table>
+</section><aside class="panel" id="detail" aria-label="声明详情" tabindex="-1"></aside></div>
+<footer><p>统计单位为顶层声明，按重载分开。类和接口的成员单独展示。前 3 项随引入的源码层变化，完整四层共有 754 个 expect。公共声明和实测函数固定为 commonMain 口径，与前三组有交集。</p>
+<p>引用数按 commonMain 中带实现的顶层函数或属性去重，表示静态符号依赖。标记实验使用独立编译器副本，尚未进入正式 SDK。所有筛选与导出均在本地完成。点击源码链接后才会访问 JetBrains 的仓库。</p></footer>
+</main>
+<script type="application/json" id="datasets">__TABLES__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('datasets').textContent);
+for(const [name,[fields,...rows]] of Object.entries(data)) data[name]=rows.map(row=>Object.fromEntries(fields.map((f,i)=>[f,row[i]])));
+const byID=rows=>new Map(rows.map(row=>[row.ID,row]));
+let actual=byID(data.actual);
+const common=byID(data.common),tests=byID(data.passed);
+const members=new Map();
+for(const r of data.members){if(!members.has(r.所属ID))members.set(r.所属ID,[]);members.get(r.所属ID).push(r)}
+const views=[
+ ['待适配 actual',data.actual.filter(r=>r.状态==='kZig 待满足').sort((a,b)=>a.建议批次.localeCompare(b.建议批次,'en')||Number(b.公共实现直接引用数)-Number(a.公共实现直接引用数)||a.ID.localeCompare(b.ID)),'任务组','任务组','成员','采用三层上游共享实现后，kZig 需要满足的签名。P0 至 P2 为建议顺序，宿主能力可单独提供。'],
+ ['共享实现',data.actual.filter(r=>r.状态==='上游共享实现'),'上游对应层','实现层','成员','来自三层共享源码的必需契约实现。仍要满足下层依赖，并验证内存与异常语义。'],
+ ['可选注解',data.actual.filter(r=>r.状态==='可选注解'),'来源层','来源层','成员','包括 commonMain 的 36 个注解和 Native/Wasm 层引入的 1 个注解。可按目标选择是否实际化。'],
+ ['公共声明',data.common,'源码分类','源码分类','引用','全部 commonMain 顶层声明，含私有声明。引用列显示直接依赖的必需契约数。'],
+ ['实测函数',data.passed,'实验','首次验证','输入','所有列出函数都在源码优先的实验编译器上保留原包名联合验证。单项实验中有 78 个函数先经改包验证。']
+];
+let tab=0,page=0,found=[],selected=null;
+const limit=16;
+function make(tag,text,cls){const elem=document.createElement(tag);if(text!=null)elem.textContent=text;if(cls)elem.className=cls;return elem}
+function button(text,action,cls){const b=make('button',text,cls);b.onclick=action;return b}
+function pick(id,options,label){const sel=$(id);sel.replaceChildren(new Option(label,''));[...new Set(options)].sort().forEach(v=>sel.add(new Option(v,v)))}
+function setup(i){
+ tab=i;
+ [...$('views').children].forEach((b,n)=>b.setAttribute('aria-pressed',n===tab?'true':'false'));
+ const [label,list,group,col,count,hint]=views[i];
+ $('intro').textContent=hint;$('query').value='';
+ pick('packages',list.map(r=>r.包),'全部包');pick('groups',list.map(r=>r[group]),'全部分组');
+ $('category').textContent=col;$('quantity').textContent=count;filter();
+}
+function filter(){
+ let words=$('query').value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+ const [,list,group]=views[tab];
+ found=list.filter(r=>{
+  if($('packages').value&&r.包!==$('packages').value)return false;
+  if($('groups').value&&r[group]!==$('groups').value)return false;
+  const hay=[r.ID,r.包,r.签名,r.建议批次,r.声明位置,r.上游声明,r.上游位置,r.参考形式,r.建议落点,r[group],r.可见性,r.参考实现位置].join(' ').toLowerCase();
+  return words.every(w=>hay.includes(w));
+ });
+ page=0;draw();
+}
+function draw(){
+ const count=found.length,max=Math.max(1,Math.ceil(count/limit));
+ $('count').textContent=count.toLocaleString('en-US')+' 项匹配';
+ $('page').textContent=(page+1)+' / '+max;$('next').disabled=(page+1>=max);$('prev').disabled=!page;$('csv').disabled=!count;
+ const body=$('rows');body.replaceChildren();
+ if(!count){const tr=make('tr'),td=make('td','没有匹配项，请更换关键词。','empty');td.colSpan=3;tr.append(td);body.append(tr);$('detail').replaceChildren(make('p','没有可显示的声明。','small'));return}
+ for(const r of found.slice(page*limit,(page+1)*limit)){
+  const tr=make('tr'),td=make('td');
+  const choose=()=>{detail(r.ID);if(innerWidth<=960)$('detail').scrollIntoView({block:'start'})};
+  tr.dataset.id=r.ID;tr.onclick=choose;
+  const b=button(r.签名,e=>{e.stopPropagation();choose()},'sig');
+  td.append(make('span',r.ID+'  ·  '+r.包,'small'),b);
+  const g=make('td');g.append(make('span',r[views[tab][2]],'badge '+(tab===0?'rust':'blue')));
+  if(tab===0)g.append(make('span',r.建议批次+' · '+r.可见性,'small'));
+  tr.append(td,g,make('td',tab===3?r.直接引用契约数:tab===4?r.确认执行次数:r.成员数));
+  body.append(tr)
+ }
+ detail(found[page*limit].ID)
+}
+function detail(id){
+ selected=id;
+ for(const row of $('rows').children)row.classList.toggle('selected',row.dataset.id===id);
+ const a=actual.get(id), c=common.get(id), v=tests.get(id),r=a||c||v;
+ const pane=$('detail');pane.replaceChildren(make('span',id+' · '+(r.来源层||'commonMain'),'small'),make('h2',r.包),make('div',r.签名,'signature mono'));
+ function field(label,txt){if(txt!=null&&txt!=='')pane.append(make('h3',label),make('div',String(txt),'mono'))}
+ function link(label,url){if(!url||!url.startsWith("https://github.com/JetBrains/kotlin/blob/"))return;const el=make('a',label+' ↗','mono');el.href=url;el.target='_blank';el.rel='noopener noreferrer';pane.append(el)}
+ if(a){
+   pane.append(make('span',a.状态+' · '+a.建议落点,'badge'));
+   pane.append(make('p',a.建议,'note'));
+   field('可见性与签名类型',a.可见性+'  /  '+a.类型);
+   if(a.公共实现直接引用数!=='')field('引用此项的公共实现',a.公共实现直接引用数+' 项符号引用 · 含类型引用时 '+a.含类型引用数+' 项');
+   field('上游实现形式',a.上游对应层+' · '+a.参考形式+(a.参考类型内external!=='0'?' · '+a.参考类型内external+' 个 external 成员':''));
+   field('上游实现注解',a.参考注解);
+ }
+ if(c&&!a){
+   pane.append(make('span',c.源码分类+' · '+c.可见性,'badge'));
+   field('单声明编译',c.独立编译+(c.生成目标文件==='True'?' · Zig 目标文件通过':''));
+   field('单声明首条诊断',c.首条诊断);
+   field('联合验证',v?'原包 · 源码优先已通过':'未纳入成功集合，不能据此推断兼容性');
+   const ids=c.直接引用契约ID.split(',').filter(Boolean);
+   if(ids.length){pane.append(make('h3','直接依赖的必需契约'));const list=make('div',null,'taglist');
+     ids.forEach(key=>{const b=button(key,()=>{detail(key);pane.focus()});b.title=actual.get(key)?.签名||key;list.append(b)});pane.append(list)}
+ }
+ if(v){
+   field('原包名联合验证',v.普通分派联合==='True'?'常规分派和源码优先均通过':'切换为源码优先后通过');
+   field('无 GC 的 Arena',v['Arena 联合']==='True'?'通过':'异常消息可能超出 Arena 生命周期');
+   field('测试调用',v.调用);field('一起引入的辅助函数行号',v.同文件依赖行号);
+ }
+ if(members.has(id)){
+    const fold=make('details');fold.append(make('summary','展开 '+members.get(id).length+' 个成员'));
+    members.get(id).forEach(m=>fold.append(make('div',m.签名,'member mono')));pane.append(fold)
+ }
+ pane.append(make('h3','查看上游源码'));
+ link(a?a.声明位置:c.上游声明,a?a.声明链接:c.链接);
+ if(a)link(a.参考实现位置,a.实现链接);
+ if(!found.slice(page*limit,(page+1)*limit).some(x=>x.ID===id)){
+  pane.append(button('返回列表所选声明',()=>detail(found[page*limit].ID)));
+ }
+ pane.scrollTop=0
+}
+function save(){
+ const fields=Object.keys(found[0]),quote=v=>'"'+String(v).replaceAll('"','""')+'"';
+ const rows=[fields,...found.map(r=>fields.map(k=>r[k]))].map(row=>row.map(quote).join(','));
+ const url=URL.createObjectURL(new Blob(['\uFEFF'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ const a=make('a');a.href=url;a.download='kZig-stdlib-'+tab+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+function scope(){
+ const layers=['commonMain','commonNonJvmMain','nativeWasmMain','nativeWasmWasiMain'];
+ const n=Number($('stage').value),chosen=layers.slice(0,n+1);
+ const all=data.actual.filter(r=>chosen.includes(r.来源层)).map(r=>{
+   if(r.状态!=='上游共享实现'||chosen.includes(r.上游对应层))return r;
+   return {...r,状态:'kZig 待满足',任务组:'可从后续层补齐',建议批次:'后续层',建议落点:r.上游对应层,
+       建议:'当前组合尚未引入 '+r.上游对应层+'。可以继续采用该层，或独立提供对应的 actual。'};
+ });
+ actual=byID(all);
+ views[0][1]=all.filter(r=>r.状态==='kZig 待满足').sort((a,b)=>a.建议批次.localeCompare(b.建议批次,'en')||
+     Number(b.公共实现直接引用数)-Number(a.公共实现直接引用数)||a.ID.localeCompare(b.ID));
+ views[1][1]=all.filter(r=>r.状态==='上游共享实现');
+ views[2][1]=all.filter(r=>r.状态==='可选注解');
+ views[0][5]='待满足的目标契约。P0 至 P2 为建议顺序，宿主能力可单独提供。';
+ views[2][5]='当前源码层内的可选注解，可按目标选择是否实际化。';
+ $('delta').textContent=['公共层起点 · 681 项必需契约','本层补齐 51 项，新增 7 项必需契约',
+ '本层补齐 109 项，新增 26 项必需契约','本层补齐 15 项，新增 3 项必需契约'][n];
+ $('views').replaceChildren();
+ views.forEach(([label,list],i)=>{const b=button(label,()=>setup(i));b.append(make('strong',list.length.toLocaleString('en-US')));$('views').append(b)});
+ setup(0);
+}
+$('stage').onchange=scope;
+$('clear').onclick=()=>setup(tab);$('query').oninput=filter;$('packages').onchange=filter;$('groups').onchange=filter;
+$('prev').onclick=()=>{if(page>0){page--;draw()}};$('next').onclick=()=>{if((page+1)*limit<found.length){page++;draw()}};
+$('csv').onclick=save;scope();
+</script></body></html>
