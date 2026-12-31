@@ -1,8 +1,8 @@
-data class Sample<T>(val item: T?, val fallback: T)
-data class Nested<T>(val slot: Sample<T>, val id: Int)
+data class Sample<@kzig.AllowAnyBound T>(val item: T?, val fallback: T)
+data class Nested<@kzig.AllowAnyBound T>(val slot: Sample<T>, val id: Int)
 data class Vector(val x: Int, val y: Int)
-private fun <T> take(cell: Sample<T>) = cell.item ?: cell.fallback
-private fun <T> keep(x: T?, fallback: T): T = x ?: fallback
+private fun <@kzig.AllowAnyBound T> take(cell: Sample<T>) = cell.item ?: cell.fallback
+private fun <@kzig.AllowAnyBound T> keep(x: T?, fallback: T): T = x ?: fallback
 
 fun main() {
     val good = Nested(Sample(42, 0), 1)

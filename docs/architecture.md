@@ -19,9 +19,9 @@ M0 建立的六个模块已按 F01 拆出 analysis 和 lowering。下表列出�
 | `:compiler:core` | 无 | 目标、选项、输入、诊断、源码区间和输出清单。公共数据结构不暴露 FIR、IR、Gradle、CLI 类型 |
 | `:compiler:frontend` | core | 建立 K2 会话、注册 FIR 扩展、执行检查和 FIR2IR。集中处理平台配置、编译器版本差异、诊断映射及会话释放 |
 | `:compiler:ir` | core | 保存一次编译内部的类型、表达式、位置和摘要模型。无 K2 依赖，不对外分发 |
-| `:compiler:lowering` | ir | 在前端会话中读取 Kotlin IR，根据真实符号、源位置、类型实参和模块边界生成后端输入 |
-| `:compiler:analysis` | ir | 对具体记录做布局传播、函数摘要、位置与逃逸分析，选择能力和分配策略。可用合成输入独立测试 |
-| `:compiler:backend:zig` | core、ir | 符号命名、类型映射、表达式与语句输出、源码映射。只输出源码，不管理 Zig 进程 |
+| `:compiler:lowering` | ir | 在前端会话中读取 Kotlin IR，收集逻辑签名和存储要求，根据分组结果生成物理函数体 |
+| `:compiler:analysis` | ir | 传播布局并按依赖分组，计算物理调用图的效果、位置与逃逸，选择能力和分配策略。可用合成输入独立测试 |
+| `:compiler:backend:zig` | core、ir | 符号命名、类型映射、语句输出与源码映射。默认输出源码，可选[实验性语法树](zig-ast.md)，由外部工具消费 |
 | `:sdk:core` | frontend（构建工具） | 用[独立标准库入口](sdk.md)编译公共声明和平台实现，打包 Core KLIB 与来源清单 |
 | `:compiler:driver` | core、frontend、ir、lowering、analysis、backend:zig、sdk:core（运行时） | 对外提供可嵌入的编译 API，调度一次编译，拥有阶段顺序、失败处理和输出提交策略 |
 | `:tools:cli` | driver，使用其公开的 core 契约 | 解析命令行、读写文件、格式化诊断、返回退出码。只有这一层可以决定退出宿主进程 |
@@ -48,13 +48,13 @@ kZig/                                 目录结构
 └── settings.gradle.kts
 ```
 
-根项目只聚合构建。各模块保留自己的单元测试，共用样例放在测试数据目录。Runtime 的 Zig 源码由输出器按需装入，独立编译器 API 与 CLI 均不启动 Zig 进程。
+根项目只聚合构建。各模块保留自己的单元测试，共用样例放在测试数据目录。应用统一降级到结构化 Zig AST。直接构建将独立的 Runtime 模块交给 Zig 的 ZIR 缓存，查看模式可内联手写的 Runtime。独立编译器 API 与 `compile` 命令在 JVM 内完成。CLI 的[原生构建命令](direct.md)负责启动独立 Driver 和原版 Zig。
 
 ### 依赖约束
 
 - driver 可以通过 Gradle 的 `api` 向 CLI 提供 core 契约。外部调用者只需要编译请求、结果和诊断，不传入 K2 会话或命令行参数对象。
 - frontend 只负责把当前会话的产物交给下一步。通过回调或内部适配器连接 IR 阶段，保持会话在读取 IR 时有效。frontend 不依赖 driver 和 Zig 输出器。
-- FIR 和 JVM 专用阶段限制在 frontend。lowering 负责 Kotlin IR 读取，driver 只协调当前会话中的交接。ir、analysis 和 Zig 后端的编译类路径均不携带 K2。
+- FIR 和 JVM 专用阶段限制在 frontend。lowering 负责 Kotlin IR 读取，driver 传入当前编译的布局和分组回调。[逻辑签名和物理实现](physical-functions.md)的交接只使用内部 IR 类型，ir、analysis 和 Zig 后端的编译类路径均不携带 K2。
 - Zig 输出器读取分析结果，按已决定的存储和作用域生成目标代码。分析结果按本次编译隔离，避免连续调用泄漏状态。
 
 <a id="pipeline"></a>
@@ -70,7 +70,9 @@ FIR2IR → Kotlin IR          ← 后续可接入匹配的本地 KLIB 缓存
     ↓
 合并模块信息 → 分析 → 降级 → 计算目标程序所需的运行时能力
     ↓
-Zig 源码输出器 → .zig + 源码映射
+应用 Zig AST → source 打印 .zig，ast 加发 .kzast，direct 仅输出 .kza
+    ↓ direct 原生构建
+索引树 → Zig AST → 应用 ZIR + 可复用的 Runtime ZIR → AIR → LLVM 位码 → 原生目标
 ```
 
 此处的箭头表示数据流。运行时能力分析在降级前后可以反复执行，直到最终可达调用和目标依赖一致。
@@ -111,6 +113,8 @@ interface KZigCompiler {
 | 目标用法 | 预期行为 |
 |---|---|
 | `kzig compile Sample.kt -o build/sample.zig` | M0 单文件生成。成功返回 0，失败返回非零并将诊断送往标准错误 |
+| `kzig compile Sample.kt --zig-backend=ast -o build/sample.zig` | 构造语法树，发布源码和同名 .kzast，可用安装包中的适配器验证 |
+| `kzig build-obj Sample.kt -o build/sample.o` | 直接构造索引树，经独立 Driver 和 LLVM 位码生成对象文件，临时中间文件在退出时清理 |
 | `kzig compile Sample.kt --dump-fir` | 输出 FIR 调试信息，区分解析错误与后端错误 |
 | `kzig compile Sample.kt --dump-ir` | 输出交接点的 Kotlin IR，便于复核符号和调用 |
 | `kzig compile src/ -o build/zig/` | M1 目录输入，文件顺序和命名可复现，诊断保留原模块与文件 |
@@ -139,7 +143,7 @@ interface KZigCompiler {
 4. 每个最终程序重新传播 CStruct 约束，计算专用布局、特化、逃逸、根和运行时需求。缓存不得跨程序复用已经固化的字段偏移。
 5. 使用冷构建、命中、失效和删除缓存四种路径比对同一输入。更换上游版本时先跑前端契约和输出回归。
 
-公开 MIR 格式、独立 LIR 和直接构造 Zig AST 暂缓。如果某个转换无法在现有 IR 中正确保留语义，先记录最小失败样例，再考虑只为该环节引入内部表示。
+公开 MIR 格式和独立 LIR 暂缓。[实验性 Zig AST](zig-ast.md)接在物理函数之后，两种后端复用同一份 KLIB，并分别校验最终输出。
 
 ## 长期拆分
 

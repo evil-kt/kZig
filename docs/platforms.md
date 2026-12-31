@@ -4,7 +4,7 @@
 
 ## 工具链
 
-主机使用 JDK 21、Gradle Wrapper 9.7.1 和 Kotlin 2.5.0。外部测试使用 Python 3、C 编译器和 [Zig 0.17.1](https://ziglang.org/download/)。编译器只输出源码。以下命令从仓库根目录执行。
+主机使用 JDK 21、Gradle Wrapper 9.7.1 和 Kotlin 2.5.0。外部测试使用 Python 3、C 编译器和 [Zig 0.17.1](https://ziglang.org/download/)。本页记录源码路径的复测，[直接构建](direct.md)另有对象格式检查和固件、裸机启动记录。以下命令从仓库根目录执行。
 
 ```sh
 ./gradlew check :tools:cli:installDist

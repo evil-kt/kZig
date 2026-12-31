@@ -5,11 +5,11 @@ class Log(var events: Int = 0) {
     }
 }
 
-private inline fun <T> twice(seed: T, transform: (T) -> T) = transform(transform(seed))
-private inline fun <T> relay(seed: T, action: (T) -> T) = twice(seed, action)
+private inline fun <@kzig.AllowAnyBound T> twice(seed: T, transform: (T) -> T) = transform(transform(seed))
+private inline fun <@kzig.AllowAnyBound T> relay(seed: T, action: (T) -> T) = twice(seed, action)
 private inline fun add(a: Int, b: Int = a + 1, combine: (Int, Int) -> Int) = combine(a, b)
 private inline fun cross(x: Int, crossinline action: (Int) -> Int) = twice(x) { action(it) }
-private inline fun <T, R> T.guarded(log: Log, action: T.() -> R): R {
+private inline fun <@kzig.AllowAnyBound T, @kzig.AllowAnyBound R> T.guarded(log: Log, action: T.() -> R): R {
     log.mark(1)
     try {
         return action()
@@ -17,7 +17,7 @@ private inline fun <T, R> T.guarded(log: Log, action: T.() -> R): R {
         log.mark(9)
     }
 }
-private inline fun <reified T> select(x: Any, action: (T) -> Int): Int = if (x is T) action(x) else -1
+private inline fun <@kzig.AllowAnyBound reified T> select(x: Any, action: (T) -> Int): Int = if (x is T) action(x) else -1
 private inline fun defaults(x: Int, action: (Int) -> Int = { it + 2 }): Int = action(x)
 
 private inline fun selected(items: List<Int>, test: (Int) -> Boolean): Int {
@@ -25,10 +25,10 @@ private inline fun selected(items: List<Int>, test: (Int) -> Boolean): Int {
     return if (items.none(test)) count else count + items.filter(test).sum()
 }
 
-private inline fun <T, R> applyOnce(value: T, run: (T) -> R) = value.let(run)
-private inline fun <T, R> all(items: List<T>, f: (T) -> R) = items.map(f)
+private inline fun <@kzig.AllowAnyBound T, @kzig.AllowAnyBound R> applyOnce(value: T, run: (T) -> R) = value.let(run)
+private inline fun <@kzig.AllowAnyBound T, @kzig.AllowAnyBound R> all(items: List<T>, f: (T) -> R) = items.map(f)
 
-private inline fun <T> pick(x: T, ok: (T) -> Boolean): T? = if (ok(x)) x else null
+private inline fun <@kzig.AllowAnyBound T> pick(x: T, ok: (T) -> Boolean): T? = if (ok(x)) x else null
 
 private fun early(log: Log, n: Int): Int {
     return 40.guarded(log) {

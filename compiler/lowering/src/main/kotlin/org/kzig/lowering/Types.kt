@@ -29,6 +29,8 @@ internal class Types(
     private val values: Set<String>,
     private val modules: ModuleGraph,
 ) {
+    val rules = GenericRules(values)
+    private val expanding = mutableListOf<Expansion<IrClass>>()
     var usesSequences = false
         private set
     val declarations = linkedMapOf<IrClass, RecordType>()
@@ -105,8 +107,13 @@ internal class Types(
         for (file in files) {
             val source = sources.getValue(file.fileEntry.name)
             if (source.module == "<builtins>") continue
+            for (decl in file.declarations) when (decl) {
+                is IrSimpleFunction -> rules.declare(decl, source)
+                is IrProperty -> if (decl.marked("Inline")) source.fail(decl, "@Inline requires a member field")
+            }
             for (klass in file.declarations.filterIsInstance<IrClass>().sortedBy { it.startOffset }) {
                 if (klass.kind == ClassKind.ANNOTATION_CLASS || exceptionClass(klass) != null) continue
+                rules.checkClass(klass, source)
                 if (klass.kind == ClassKind.ENUM_CLASS) {
                     enums[klass] = enumShape(klass, source, names)
                     continue
@@ -126,6 +133,7 @@ internal class Types(
                 val name = unique("K_${fq.replace('.', '_')}", names)
                 declarations[klass] = RecordType(
                     name, fq, identity, klass.isData, source.at(klass), klass.hasAnnotation(FqName("kzig.CStruct")),
+                    mustAuto = klass.marked("MustAuto"), bounds = klass.limits(source),
                 )
             }
         }
@@ -147,6 +155,13 @@ internal class Types(
             val target = interfaces[superType.classOrNull?.owner]
                 ?: source.fail(klass, "unsupported superclass of $record")
             record.interfaces.add(target)
+            fun parentInterfaces(i: IrClass) {
+                for (parent in i.superTypes) {
+                    val base = parent.classOrNull?.owner ?: continue
+                    if (record.interfaces.add(interfaces[base] ?: continue)) parentInterfaces(base)
+                }
+            }
+            parentInterfaces(superType.classOrNull!!.owner)
         }
         val ctor = klass.primaryConstructor ?: source.fail(klass, "expected a primary constructor in $record")
         val fields = klass.declarations.filterIsInstance<IrProperty>().filterNot { it.isFakeOverride }
@@ -161,7 +176,8 @@ internal class Types(
             val primary = initializer?.origin == IrStatementOrigin.INITIALIZE_PROPERTY_FROM_PARAMETER
             val type = resolve(storage.type, source, property)
             if (type == Scalar.UNIT || type == Scalar.NEVER || type is ExceptionType) source.fail(property, "invalid field type $type")
-            val field = Field(property.name.asString(), type, property.isVar, source.at(property), primary)
+            val field = Field(property.name.asString(), type, property.isVar, source.at(property), primary,
+                rules.inlineDepth(klass, property, source))
             fieldDeclarations[field] = property
             if (klass.typeParameters.isEmpty()) properties[property] = field
             record.fields += field
@@ -188,28 +204,31 @@ internal class Types(
 
     fun field(target: IrSimpleFunction): Field? = target.correspondingPropertySymbol?.owner?.let(properties::get)
 
-    private fun instance(klass: IrClass, args: List<KType>, from: SourceInput, at: IrElement): RecordType {
+    private fun instance(klass: IrClass, args: List<KType>, raw: IrSimpleType, from: SourceInput, at: IrElement): RecordType {
         val key = klass to args
         generics[key]?.let { return it }
-        if (generics.size > 256) from.fail(at, "unbounded generic record expansion")
+        val step = expansion(klass, args, raw.arguments.map { it.typeOrNull }, expanding, from, at)
         val fq = klass.fqNameWhenAvailable!!.asString()
         val name = unique("K_" + fq.replace('.', '_') + args.joinToString("_", "_") { it.name.replace('.', '_') }, names)
         val pair = fq == "kotlin.Pair"
         val source = if (pair) from else sources[klass.fileOrNull?.fileEntry?.name]
             ?: from.fail(at, "unsupported library type $fq")
-        val record = RecordType(name, "$fq<${args.joinToString { it.name }}>",
+        val record = RecordType(name, "$fq<${args.joinToString { it.describeType() }}>",
             !pair && (!klass.isData && !klass.isValue && fq !in values || klass.hasAnnotation(FqName("kzig.IdentityClass"))),
-            pair || klass.isData, if (pair) from.at(at) else source.at(klass), klass.hasAnnotation(FqName("kzig.CStruct")))
+            pair || klass.isData, if (pair) from.at(at) else source.at(klass), klass.hasAnnotation(FqName("kzig.CStruct")),
+            mustAuto = klass.marked("MustAuto"), bounds = klass.limits(source), arguments = args)
         generics[key] = record
         if (pair) {
             record.fields += Field("first", args[0], false, record.source)
             record.fields += Field("second", args[1], false, record.source)
         } else {
             val outer = typeArguments
+            expanding.add(step)
             try {
                 typeArguments = klass.typeParameters.zip(args).toMap()
                 collectFields(klass, record)
             } finally {
+                expanding.removeLast()
                 typeArguments = outer
             }
         }
@@ -339,10 +358,18 @@ internal class Types(
                 val klass = type.classOrNull?.owner ?: source.fail(at, "unsupported type ${type.render()}")
                 interfaces[klass]?.let { usesDynamic = true; return it }
                 val result = if (klass.typeParameters.isNotEmpty() && type is IrSimpleType) {
-                    val args = type.arguments.map { arg ->
-                        generalize(resolve(arg.typeOrNull ?: source.fail(at, "unsupported star projection"), source, at))
+                    val actual = type.arguments.map { arg ->
+                        resolve(arg.typeOrNull ?: source.fail(at, "unsupported star projection"), source, at)
                     }
-                    instance(klass, args, source, at)
+                    val use = rules.use(klass, actual, source.at(at), type.arguments.map { it.typeOrNull }, typeArguments)
+                    val args = actual.mapIndexed { i, arg ->
+                        when (use?.declaration?.parameters?.get(i)?.policy) {
+                            RepresentationPolicy.SPECIALIZED -> arg
+                            RepresentationPolicy.ERASED -> ANY.also { usesDynamic = true }
+                            else -> generalize(arg)
+                        }
+                    }
+                    instance(klass, args, type, source, at).also { use?.record = it }
                 } else declarations[klass] ?: source.fail(at, "unsupported type ${type.render()}")
                 if (name == "kotlin.Pair") return result
                 modules.check(source.at(at), result.source, klass, result.qualifiedName)

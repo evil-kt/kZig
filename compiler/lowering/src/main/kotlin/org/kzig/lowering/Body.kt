@@ -16,14 +16,17 @@ import org.kzig.ir.Function
 internal class Body(
     internal var source: SourceInput,
     private val fn: IrSimpleFunction,
-    internal val original: Function,
-    private val signatures: Map<IrSimpleFunction, Function>,
+    internal val original: LogicalFunction,
+    private val signatures: Map<IrSimpleFunction, LogicalFunction>,
     private val modules: ModuleGraph,
     globals: Set<String>,
     internal val types: Types,
-    private val instantiate: (IrSimpleFunction, List<KType>) -> Function?,
+    private val instantiate: (IrSimpleFunction, List<KType>, IrCall, SourceInput) -> LogicalFunction?,
     private val helpers: MutableList<Function>,
     private val workerOuter: Map<IrValueSymbol, Slot>? = null,
+    private val dependencies: DependencyBinding? = null,
+    private val slices: List<ScalarSlice> = emptyList(),
+    private val liftedSeed: Pair<IrCall, Slot>? = null,
 ) {
     private val workerCaptures = linkedMapOf<Slot, Slot>()
     private val calls = mutableSetOf<String>()
@@ -51,12 +54,74 @@ internal class Body(
         }
         val body = if (fn.isExternal) emptyList() else {
             val block = fn.body as? IrBlockBody ?: source.fail(fn, "missing function body")
-            block.statements.flatMap(::statement)
+            if (slices.isEmpty()) block.statements.flatMap(::statement) else withSlices(block.statements)
         }
-        return original.copy(parameters = parameters + workerCaptures.values, body = body, calls = calls,
+        return PhysicalFunction(original.symbol, original.linkage, parameters + workerCaptures.values, original.result,
+            original.location, body, calls, entry = original.entry, sourceName = original.sourceName,
+            noEscape = original.noEscape, isolated = original.isolated, constraints = original.constraints,
+            instance = original.instance, genericArguments = original.arguments,
             allocates = allocates || (original.entry && parameters.isNotEmpty()),
             member = parameters.firstOrNull()?.receiver == true, tasks = tasks.values.toList(),
             mayFail = mayFail || (original.linkage == Linkage.EXPORT && parameters.any { it.type is RefType }))
+    }
+
+    private fun withSlices(items: List<IrStatement>): List<Statement> = buildList {
+        var next = 0
+        for (slice in slices) {
+            while (next < slice.first) addAll(statement(items[next++]))
+            val helper = slice.helper ?: scalarHelper(slice, items)?.also {
+                helpers += it
+                slice.helper = it
+            }
+            if (helper == null) {
+                while (next <= slice.last) addAll(statement(items[next++]))
+                continue
+            }
+            val argument = slice.seed?.let(::expression) ?: Read(slots.getValue(slice.input!!).also { it.read = true })
+            val call = Call(helper.symbol, listOf(argument), helper.result, slice.region.source)
+            calls += helper.symbol
+            val out = slice.output
+            when {
+                out == null -> add(Return(call, slice.region.source))
+                slice.inPlace -> add(Assign(slots.getValue(out).also { it.written = true }, call, slice.region.source))
+                else -> add(Let(bind(out.owner as IrVariable), call))
+            }
+            next = slice.last + 1
+        }
+        while (next < items.size) addAll(statement(items[next++]))
+    }
+
+    /** The helper owns its slots. A mutable live-in is copied into a local;
+     * the sole observable write is committed by the caller on normal return. */
+    private fun scalarHelper(slice: ScalarSlice, items: List<IrStatement>): Function? {
+        val at = slice.region.source
+        val inputType = slice.seed?.type ?: slice.input!!.owner.type
+        val input = types.resolve(inputType, source, fn) as? Scalar ?: return null
+        val result = types.resolve(slice.output?.owner?.type ?: fn.returnType, source, fn) as? Scalar ?: return null
+        if (input.bytes == 0 || result.bytes == 0) return null
+        val arg = Slot("kzt_seed", input, source = at).also { it.read = true }
+        val label = "${original.sourceName}.<scalar${slice.region.id}>"
+        val signature = LogicalFunction(slice.symbol, Linkage.INTERNAL, listOf(arg), result, at, sourceName = label)
+        val inner = Body(source, fn, signature, signatures, modules, names, types, instantiate, helpers,
+            liftedSeed = slice.seed?.let { it to arg })
+        val code = mutableListOf<Statement>()
+        if (slice.input != null) {
+            if (slice.mutatesInput) {
+                val state = Slot("kzt_state", input, mutable = true, source = at)
+                inner.slots[slice.input] = state
+                code += Let(state, Read(arg))
+            } else inner.slots[slice.input] = arg
+        }
+        for (i in slice.first..slice.last) code += inner.statement(items[i])
+        if (slice.output != null) {
+            val slot = inner.slots.getValue(slice.output)
+            slot.read = true
+            code += Return(Read(slot), at)
+        }
+        if (inner.allocates || inner.mayFail || inner.calls.isNotEmpty() || inner.tasks.isNotEmpty()) return null
+        val info = ExtractedRegion(slice.template, slice.region.id, slice.symbol, slice.region.kind, input, result, at)
+        return PhysicalFunction(slice.symbol, Linkage.INTERNAL, listOf(arg), result, at, code,
+            sourceName = label, extracted = info)
     }
 
     internal fun bind(v: IrVariable): Slot =
@@ -71,6 +136,7 @@ internal class Body(
         is IrVariable -> {
             val slot = bind(node)
             val initial = node.initializer?.let { adapt(expression(it), slot.type) }
+            if (initial != null) dependencies?.observe(node, initial)
             val type = slot.type
             if (node.origin == IrDeclarationOrigin.IR_TEMPORARY_VARIABLE && node.name.asString() == "<receiver>" &&
                 type is RecordType && !type.identity && initial != null
@@ -92,12 +158,14 @@ internal class Body(
             val slot = slots[node.symbol] ?: source.fail(node, "assignment to an unknown variable")
             slot.written = true
             val value = adapt(expression(node.value), slot.type)
+            dependencies?.observe(node, value)
             if (value.restricted() && slot.type !is Scalar) slot.readOnly = true
             listOf(Assign(slot, value, source.at(node)))
         }
         is IrReturn if node.returnTargetSymbol != fn.symbol -> listOf(Evaluate(inlineCalls.localReturn(node)))
         is IrReturn -> {
             val value = adapt(expression(node.value), original.result)
+            dependencies?.observe(node, value)
             if (value.restricted() && original.result !is Scalar && (original.result as? RefType)?.readOnly != true) {
                 source.fail(node, "read-only view cannot be returned as mutable")
             }
@@ -188,7 +256,7 @@ internal class Body(
         is IrConstructorCall -> {
             types.checkDeclaration(node.symbol.owner, source.at(node), "constructor")
             val resolved = types.resolve(node.type, source, node)
-            if (resolved.unsigned) {
+            val constructed = if (resolved.unsigned) {
                 val data = node.arguments.singleOrNull() ?: source.fail(node, "unsigned constructor requires one value")
                 Convert(expression(data), resolved)
             } else if (resolved is ExceptionType && node in types.diagnostics) {
@@ -217,6 +285,8 @@ internal class Body(
                     }
                 }
             }
+            dependencies?.observe(node, constructed)
+            constructed
         }
         is IrThrow -> {
             mayFail = true
@@ -226,17 +296,26 @@ internal class Body(
             mayFail = true
             val type = types.resolve(node.type, source, node)
             val start = adapt(expression(node.tryResult), type)
+            dependencies?.observe(node, start)
             val handlers = node.catches.map {
                 val slot = bind(it.catchParameter)
                 val target = slot.type as? ExceptionType ?: source.fail(it, "unsupported catch type")
-                Catch(slot, target, adapt(expression(it.result), type))
+                val result = adapt(expression(it.result), type)
+                dependencies?.observe(it, result)
+                Catch(slot, target, result)
             }
             Try(start, handlers, node.finallyExpression?.let(::statement).orEmpty(), type)
         }
-        is IrCall -> call(node)
+        is IrCall -> if (liftedSeed?.first === node) Read(liftedSeed.second)
+            else call(node).also { dependencies?.observe(node, it) }
         is IrWhen -> {
             val type = types.resolve(node.type, source, node)
-            Choice(node.branches.map { expression(it.condition) to adapt(expression(it.result), type) }, type)
+            Choice(node.branches.map { branch ->
+                val condition = expression(branch.condition)
+                val value = adapt(expression(branch.result), type)
+                dependencies?.observe(branch, value)
+                condition to value
+            }, type)
         }
         is IrContainerExpression if node.origin == IrStatementOrigin.FOR_LOOP -> Block(statement(node), UnitValue)
         is IrContainerExpression -> {
@@ -249,7 +328,7 @@ internal class Body(
         is IrReturn, is IrBreakContinue -> Exit(statement(node).single())
         is IrTypeOperatorCall if node.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT ->
             Block(statement(node.argument), UnitValue)
-        is IrTypeOperatorCall -> typeOperator(node)
+        is IrTypeOperatorCall -> typeOperator(node).also { dependencies?.observe(node, it) }
         else -> source.fail(node, "unsupported expression ${node.javaClass.simpleName}")
     }
 
@@ -323,20 +402,25 @@ internal class Body(
             return Pack(value, target)
         }
         if (from is DynamicType) {
-            val mode = if (target is RecordType && target.identity) CastMode.NULLABLE else CastMode.REQUIRED
-            return unbox(value, target, mode)
+            if (target is RecordType && target.identity) {
+                // A class recovered from erased storage is already a handle.
+                // Defer the decision about a runtime check until all uses are known.
+                types.remember(target)
+                return Unpack(value, target, CastMode.NULLABLE, implicitReference = true)
+            }
+            return unbox(value, target, CastMode.REQUIRED)
         }
         return value
     }
 
-    private fun unbox(value: Expression, type: KType, mode: CastMode): Expression {
+    private fun unbox(value: Expression, type: KType, mode: CastMode, sourceNullable: Boolean = true): Expression {
         val target = (type as? OptionalType)?.payload ?: type
         if (target is RefType || target == Scalar.UNIT || target == Scalar.NEVER) {
             source.fail(fn, "cannot obtain ${target.name} from type erasure")
         }
         if (mode != CastMode.SAFE) mayFail = true
         types.remember(target)
-        return Unpack(value, type, mode)
+        return Unpack(value, type, mode, sourceNullable)
     }
 
     private fun typeOperator(node: IrTypeOperatorCall): Expression {
@@ -387,7 +471,7 @@ internal class Body(
             IrTypeOperator.CAST, IrTypeOperator.IMPLICIT_CAST, IrTypeOperator.IMPLICIT_NOTNULL -> {
                 if (node.operator == IrTypeOperator.CAST && arg.type is DynamicType) {
                     val mode = if (node.typeOperand.isNullable()) CastMode.NULLABLE else CastMode.REQUIRED
-                    unbox(arg, target, mode)
+                    unbox(arg, target, mode, sourceNullable = node.argument.type.isNullable())
                 } else if (node.operator == IrTypeOperator.CAST && (arg.type as? OptionalType)?.payload == target) {
                     mayFail = true
                     RequirePresent(arg)
@@ -452,6 +536,7 @@ internal class Body(
         if (value.restricted() && field.type !is Scalar && (field.type as? RefType)?.readOnly != true) {
             source.fail(node, "cannot store a read-only view in a mutable field")
         }
+        dependencies?.observe(node, GetField(field, receiver))
         return SetField(field, receiver, adapt(value, field.type), source.at(node))
     }
 
@@ -723,9 +808,9 @@ internal class Body(
         val count = expression(node.arguments.first() ?: source.fail(node, "missing worker count"))
         val action = node.arguments.last().lambdaFunction() ?: source.fail(node, "parallelInt requires an immediate lambda")
         if (action.parameters.size != 1) source.fail(node, "parallelInt expects an Int index")
-        val signature = Function(
+        val signature = LogicalFunction(
             "kzt_worker_${helpers.size}", Linkage.INTERNAL, listOf(Slot("index", Scalar.INT)),
-            Scalar.INT, source.at(action), emptyList(), sourceName = "${original.sourceName}.<worker>",
+            Scalar.INT, source.at(action), sourceName = "${original.sourceName}.<worker>",
         )
         val child = Body(source, action, signature, signatures, modules, names, types, instantiate, helpers, slots.toMap())
         val worker = child.lower().copy(allocates = true, mayFail = true, worker = true)
@@ -878,7 +963,7 @@ internal class Body(
         sequence(node, qualified)?.let { return it }
         val resolved = signatures[target] ?: if (target.typeParameters.isNotEmpty() && target.fileOrNull != null) {
             val supplied = node.typeArguments.map { types.resolve(it ?: source.fail(node, "expected a concrete type"), source, node) }
-            instantiate(target, supplied)
+            instantiate(target, supplied, node, source)
         } else null
         // Only sites rewritten by the SDK linker may call a bridge to an
         // internal unsigned function. Visibility of all other calls is intact.
@@ -926,6 +1011,7 @@ internal class Body(
         }
         if (resolved != null) return arguments(node) { args ->
             calls.add(resolved.symbol)
+            dependencies?.called(node, resolved.symbol)
             val values = args.mapIndexed { i, arg ->
                 val type = resolved.parameters[i].type
                 if (arg.restricted() && type is RefType && !resolved.parameters[i].readOnly) {
@@ -935,7 +1021,7 @@ internal class Body(
                     (arg.type == Scalar.UINT && type == Scalar.INT || arg.type == Scalar.ULONG && type == Scalar.LONG)
                 ) Convert(arg, type) else adapt(arg, type)
             }
-            val result = Call(resolved.symbol, values, resolved.result, source.at(node))
+            val result = Call(resolved.symbol, values, resolved.result, source.at(node), resolved.takeIf { it.instance != null })
             if (target.typeParameters.isNotEmpty()) adapt(result, types.resolve(node.type, source, node)) else result
         }
         val args = node.arguments.map { expression(it ?: source.fail(node, "unsupported default argument in $qualified")) }
@@ -947,8 +1033,10 @@ internal class Body(
             }
         }
         if (parent != null && types.interfaceOf(parent) != null) {
+            fun overrides(method: IrSimpleFunction): Boolean =
+                method.overriddenSymbols.any { it == target.symbol || overrides(it.owner) }
             val candidates = signatures.entries.mapNotNull { (method, signature) ->
-                if (target.symbol !in method.overriddenSymbols) return@mapNotNull null
+                if (!overrides(method)) return@mapNotNull null
                 val record = types.declarations[method.parent] ?: return@mapNotNull null
                 record to signature.symbol
             }.toMap()

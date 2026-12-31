@@ -10,6 +10,73 @@ annotation class IdentityClass
 @Target(AnnotationTarget.CLASS)
 annotation class CStruct
 
+/** This record must stay adaptive in the final program. */
+@Target(AnnotationTarget.CLASS)
+annotation class MustAuto
+
+/** Expand logical fields in the enclosing record. The projection has no address. */
+@Target(AnnotationTarget.PROPERTY)
+annotation class Inline(val depth: Int = Int.MAX_VALUE)
+
+/** All implementations, including those via subinterfaces, must be values. */
+@Target(AnnotationTarget.CLASS)
+annotation class ValueInterface
+
+/** Permit the universal upper bound for this parameter only. */
+@Target(AnnotationTarget.TYPE_PARAMETER)
+annotation class AllowAnyBound
+
+/** The supplied argument must be a supertype of this class. */
+@Target(AnnotationTarget.TYPE_PARAMETER)
+annotation class LowerBound(val value: kotlin.reflect.KClass<*>)
+
+@Target(AnnotationTarget.CLASS, AnnotationTarget.TYPE_PARAMETER)
+annotation class MinSize(val bytes: Int)
+
+@Target(AnnotationTarget.CLASS, AnnotationTarget.TYPE_PARAMETER)
+annotation class MaxSize(val bytes: Int)
+
+@Target(AnnotationTarget.CLASS, AnnotationTarget.TYPE_PARAMETER)
+annotation class MaxAlign(val bytes: Int)
+
+@Target(AnnotationTarget.TYPE_PARAMETER)
+annotation class ValueOnly
+
+@Target(AnnotationTarget.TYPE_PARAMETER)
+annotation class IdentityOnly
+
+@Target(AnnotationTarget.TYPE_PARAMETER)
+annotation class CStructOnly
+
+@Target(AnnotationTarget.TYPE_PARAMETER)
+annotation class Erased
+
+@Target(AnnotationTarget.TYPE_PARAMETER)
+annotation class Specialized
+
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS)
+annotation class SpecializationLimit(val count: Int, val strict: Boolean = false)
+
+/** Checked on the implementation and its callees, including implicit allocation. */
+@Target(AnnotationTarget.FUNCTION)
+annotation class NoAlloc
+
+/** Allocations using the caller's allocator must be resolved at each call site. */
+@Target(AnnotationTarget.FUNCTION)
+annotation class NoGcAlloc
+
+/** All kZig exceptions, including implicit failures, must be handled within this function. */
+@Target(AnnotationTarget.FUNCTION)
+annotation class NoThrow
+
+/** Excludes blocking I/O, monitor acquisition, worker joins and explicit GC waits. */
+@Target(AnnotationTarget.FUNCTION)
+annotation class NoBlock
+
+/** The function must not access the shared heap, including through its arguments. */
+@Target(AnnotationTarget.FUNCTION)
+annotation class NoShared
+
 /** Distance between two adjacent elements of a continuous buffer, in bytes. */
 fun <T> elementStride(array: Array<T>): Int = error("kZig intrinsic")
 fun <T> elementStride(list: ArrayList<T>): Int = error("kZig intrinsic")

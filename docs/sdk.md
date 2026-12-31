@@ -37,7 +37,7 @@ Gradle 插件在 `kzig { sdk.set("core") }` 中配置。若传入自建 KLIB，�
 4. [链接器](../compiler/frontend/src/main/kotlin/org/kzig/frontend/stdlib/CoreLinker.kt)只替换已解析的外部符号，使用接收者、投影、类型实参、可空性、可变参数及返回类型匹配。用户同名函数优先。无符号成员只在精确命中的调用点转给对应内部实现。普通代码不能直接调用这些内部函数。
 5. 选中声明的传递依赖进入原有的布局、权限、生命周期、能力和 Zig 后端。该模式沿用现有的类型和操作内建，因此未移植的 API 仍可能在 IR 阶段报告不支持。KLIB 绑定到 Kotlin 编译器版本和 SDK 内容，应用缓存也包含 SDK 指纹。改变 `actual` 会使相关验证结果失效。
 
-`:sdk:core:compileStdlib` 只依赖前端，产物在 `sdk/core/build/sdk/core.klib`。driver 通过运行时依赖获得包含 KLIB、来源索引和许可证的 `kzig-sdk-core` JAR。CLI、Gradle worker 和独立宿主共享它。编译器只输出 Zig 源码，Zig 由外层构建与测试工具调用。
+`:sdk:core:compileStdlib` 只依赖前端，产物在 `sdk/core/build/sdk/core.klib`。driver 通过运行时依赖获得包含 KLIB、来源索引和许可证的 `kzig-sdk-core` JAR。CLI、Gradle worker 和独立宿主共享它。SDK 链接在选择输出形式之前完成，源码和[直接构建](direct.md)复用相同的绑定结果。
 
 ## 当前覆盖的范围
 

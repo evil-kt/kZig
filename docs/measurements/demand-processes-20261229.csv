@@ -1,0 +1,4 @@
+run,peak_rss_B,os,java,heap,warmups,trials,elapsed_ns,cpu_ns,allocated_B
+before-1,692027392,macOS-15.4-arm64-arm-64bit-Mach-O,"openjdk version ""21.0.2"" 2024-01-16",640m,12,12,3971052375.0,1099556000.0,1056601484.0
+after-1,727597056,macOS-15.4-arm64-arm-64bit-Mach-O,"openjdk version ""21.0.2"" 2024-01-16",640m,12,12,2205294645.5,1056641000.0,988359924.0
+off,601538560,macOS-15.4-arm64-arm-64bit-Mach-O,"openjdk version ""21.0.2"" 2024-01-16",640m,12,12,5697597687.0,1162532000.0,992080900.0

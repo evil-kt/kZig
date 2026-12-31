@@ -13,7 +13,9 @@ fun main() {
 }
 ```
 
-安装 [Zig 0.17.1](https://ziglang.org/download/) 后可以在编译器外构建原生程序。从根目录运行以下命令。
+准备好[原生适配器](direct.md)后，可用 `kzig build-exe examples/hello -o build/hello-app` 直接生成可执行文件。
+
+需要查看 Zig 源码时，安装 [Zig 0.17.1](https://ziglang.org/download/) 后从根目录运行以下命令。
 
 ```sh
 ./gradlew :tools:cli:installDist
@@ -71,6 +73,8 @@ C 端会看到两个指针，每个指针后紧跟一个 `int32_t` 元素数。�
 
 ## 类型、值和引用
 
+用户泛型声明必须有具体上界，接受任意类型时请对相应参数使用 `@AllowAnyBound`，例如 `fun <@kzig.AllowAnyBound T> id(x: T): T = x`。字段展平和函数实现复用的用法见[布局与泛型约束](layout-specialization.md)。
+
 - `class` 具有身份。`data class` 和 `value class` 按值复制。`@IdentityClass data class` 保留数据方法和对象身份。支持主构造器属性、常见类体属性和 `init`，以及数据类的 `copy()`、解构、结构比较、文本与哈希。复杂自定义访问器、在初始化过程中发布 this、递归文本渲染和完整的继承体系尚未覆盖。
 - [简单枚举](../tests/testData/inputs/Enums.kt)支持名称、序号、比较、`when`、`values()`、`entries`、`valueOf` 和对应的泛型查找。限无构造参数、无自定义成员的声明。内部使用独立的 4 字节序号类型，C 接口仍应显式传整数。
 - `@CStruct` 沿内联字段传播，一次编译中的每个具体类型统一布局。`--default-c-struct` 对所有值记录传播此约束。含托管引用、String、容器或 Ref 的字段不能直接暴露为 C 字段。
@@ -78,7 +82,7 @@ C 端会看到两个指针，每个指针后紧跟一个 `int32_t` 元素数。�
 - `Ref(p)` 表示 p 的存储位置。普通赋值复制值，复制引用则保留别名。固定数组可取元素和[内联字段的地址](../tests/testData/inputs/Locations.kt)，下标与接收者只求值一次。拒绝对不保证地址稳定的列表元素或临时值取址。只读视图可以通过 `readOnly()` 获得。
 - `r.x` 和 `r.move(n)` 在 FIR 成员解析期间可见。`r.value` 始终读出引用的目标，目标有同名属性时用 `r.value.value`。`r.access { … }` 只允许同步借用。
 - 顶层泛型函数可按具体值实例化，身份对象共享擦除表示。`Any` 和普通接口保存独立的值副本或原有对象地址。复制接口句柄共享同一个盒子，通过接口修改值时只改盒内副本。`reified` 限于 inline 函数。当前不支持任意星投影、开放世界动态分派或泛型方法。
-- [可空擦除和安全转换](../tests/testData/inputs/Erased.kt)在两个机器字的通用表示中预留类型标签 0 给 null。`as?` 失败得到 null，`as T?` 接受 null，但对非空的错误类型仍抛错。不能从 Any 恢复显式 Ref。装箱后的标量、字符串、枚举和 data class 支持[文本输出](../tests/testData/inputs/ErasedText.kt)，任意身份对象、容器和过深的递归格式化尚未支持。
+- [可空擦除和安全转换](../tests/testData/inputs/Erased.kt)使用[单字引用](types.md#object-header)。全零表示 null，非空值的类型编号保存在对象、箱体或序列描述符中。`as?` 失败得到 null，`as T?` 接受 null，但对非空的错误类型仍抛错。不能从 Any 恢复显式 Ref。装箱后的标量、字符串、枚举和 data class 支持[文本输出](../tests/testData/inputs/ErasedText.kt)，任意身份对象、容器和过深的递归格式化尚未支持。
 
 ```kotlin
 import kzig.Ref

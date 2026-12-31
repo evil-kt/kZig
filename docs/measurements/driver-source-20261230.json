@@ -1,0 +1,19 @@
+{
+  "zig": "0.17.1",
+  "archive_sha256": "1e89bf06610b769a8c77676c6c8d54b093a0db60f4891f2f91014829012f0e24",
+  "before": {
+    "entries": 21962,
+    "sha256": "900cf93def1786df0fb7fbc34eb6d04214fd606e3b35f18de282912020f28796"
+  },
+  "after": {
+    "entries": 21962,
+    "sha256": "900cf93def1786df0fb7fbc34eb6d04214fd606e3b35f18de282912020f28796"
+  },
+  "driver_sha256": {
+    "Driver.zig": "e9bcd2411faba48e312b6266d81e2e07515f47c2ae285513086956e73b0b6d64",
+    "options.zig": "29d3ee1b84b9e10cc40084c41774dff9a373501c3251b77578d8f660e095d583",
+    "AstBridge.zig": "1fb38be9bcfe8f4928f305f9551f6fed86b3ece826c0bd51046d4c18d7dcd4b9",
+    "CompilerInput.zig": "8a3642188b3eba4d3c8ed5f212f7d3025ad377d0d42d7a8ac651490c3611a26c"
+  },
+  "binary_sha256": "c27a90ceb8b6f27141db1fe1ca302bdd30cae8502b97478c9ab8c7b6497f00d3"
+}

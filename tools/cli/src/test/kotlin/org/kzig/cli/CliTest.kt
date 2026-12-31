@@ -37,6 +37,111 @@ class CliTest {
         assertContains(stderr.toString(), "cannot read")
     }
 
+    @Test fun directAndNativeOptionsAreScopedToTheCurrentJob() {
+        val src = data.resolve("inputs/Sample.kt").toString()
+        val tree = root.resolve("one/app.kza")
+        val normal = root.resolve("two/app.zig")
+        assertEquals(0, run("compile", src, "--zig-backend=direct", "--emit-header", "-o", tree.toString(),
+            "--next", src, "-o", normal.toString()), stderr.toString())
+        assertTrue(tree.readText().startsWith("kzig-ast-v3 mt:\n"))
+        assertTrue(tree.resolveSibling("app.h").isRegularFile())
+        assertFalse(tree.resolveSibling("app.zig").exists())
+        assertFalse(normal.resolveSibling("app.kza").exists())
+        assertEquals(2, run("compile", src, "--zig-backend=direct", "-o", normal.toString()))
+        assertEquals(2, run("build-obj", src))
+        assertEquals(2, run("build-obj", src, "--zig-backend=source", "-o", "bad.o"))
+        assertEquals(2, run("build-exe", src, "-O", "wrong", "-o", "bad"))
+        assertEquals(2, run("build-lib", tree.toString(), "--emit-header", "-o", "bad.a"))
+    }
+
+    @Test fun astIsExplicitAndPublicationIsAtomicAcrossJobs() {
+        val src = data.resolve("inputs/Sample.kt").toString()
+        val tree = root.resolve("tree.zig")
+        val ordinary = root.resolve("normal.zig")
+        assertEquals(2, run("compile", src, "--zig-backend=ast"))
+        assertEquals(2, run("compile", src, "--zig-backend=native"))
+        assertEquals(2, run("compile", src, "--zig-backend=source", "--zig-backend=source"))
+        assertEquals(0, run("compile", src, "--zig-backend", "ast", "-o", tree.toString(),
+            "--next", src, "-o", ordinary.toString()), stderr.toString())
+        assertEquals(tree.readText(), ordinary.readText())
+        assertTrue(root.resolve("tree.kzast").readText().startsWith("kzig-ast-v1\n"))
+        assertFalse(root.resolve("normal.kzast").exists())
+        val conflict = root.resolve("old.zig").apply { writeText("last valid output") }
+        root.resolve("old.kzast").createDirectory()
+        assertEquals(1, run("compile", src, "--zig-backend=ast", "-o", conflict.toString()))
+        assertEquals("last valid output", conflict.readText())
+    }
+
+    @Test fun partialSpecializationIsExplicitAndResetsBetweenJobs() {
+        val src = data.resolve("inputs/Partial.kt").toString()
+        assertEquals(2, run("compile", src, "--partial-specialization", "--no-generic-tracking"))
+        val on = root.resolve("on/main.zig")
+        val normal = root.resolve("normal/main.zig")
+        val off = root.resolve("off/main.zig")
+        assertEquals(0, run("compile", src, "--partial-specialization", "--dump-analysis", "-o", on.toString(),
+            "--next", src, "-o", normal.toString(),
+            "--next", src, "--no-partial-specialization", "-o", off.toString()), stderr.toString())
+        assertContains(stdout.toString(), "partial specialization helpers=5")
+        assertEquals(5, Regex("noinline fn kzt_partial_").findAll(on.readText()).count())
+        assertFalse("kzt_partial_" in normal.readText())
+        assertEquals(off.readText(), normal.readText())
+    }
+
+    @Test fun profilingUsesDemandUnlessAllRegionsAreExplicitlyRequested() {
+        val src = data.resolve("inputs/Sharing.kt").toString()
+        val full = root.resolve("full/main.zig")
+        val demand = root.resolve("demand/main.zig")
+        assertEquals(0, run("compile", src, "--analyze-regions", "--partial-specialization", "--dump-analysis",
+            "--emit-index", "-o", full.toString(), "--next", src, "--partial-specialization", "--profile-regions",
+            "--dump-analysis", "--emit-index", "-o", demand.toString()), stderr.toString())
+        val log = stdout.toString()
+        assertContains(log, "region selection mode=full templates=9 analyzed=9 skipped=0")
+        assertContains(log, "region selection mode=demand templates=9 analyzed=0 skipped=9")
+        assertContains(log, "regionTimeNs=")
+        assertEquals(full.readText(), demand.readText())
+        val index = root.resolve("demand/main.kzig.json").readText()
+        assertContains(index, "regionSelection")
+        assertFalse("regionTimeNs" in index)
+    }
+
+    @Test fun regionFlagsAreLocalToEachJobAndDoNotChangeCodegen() {
+        val src = data.resolve("inputs/Sharing.kt").toString()
+        assertEquals(2, run("compile", src, "--analyze-regions", "--no-generic-tracking"))
+        val on = root.resolve("on/app.zig")
+        val profiled = root.resolve("profile/app.zig")
+        val off = root.resolve("off/app.zig")
+        assertEquals(0, run("compile", src, "--analyze-regions", "--dump-analysis", "--emit-index", "-o", on.toString(),
+            "--next", src, "--profile-regions", "--emit-index", "-o", profiled.toString(),
+            "--next", src, "--emit-index", "-o", off.toString()), stderr.toString())
+        assertEquals(1, Regex("regionTimeNs=").findAll(stdout.toString()).count())
+        assertContains(stdout.toString(), "RegionStats(")
+        assertEquals(off.readText(), on.readText())
+        assertEquals(on.readText(), profiled.readText())
+        val index = root.resolve("on/app.kzig.json").readText()
+        assertContains(index, "specializationRegions")
+        assertEquals(index, root.resolve("profile/app.kzig.json").readText())
+        assertFalse("specializationRegions" in root.resolve("off/app.kzig.json").readText())
+    }
+
+    @Test fun dependencyTrackingFlagsAreLocalToEachJob() {
+        val src = data.resolve("inputs/Sharing.kt").toString()
+        assertEquals(2, run("compile", src, "--profile-generics", "--no-generic-tracking"))
+        assertContains(stderr.toString(), "requires generic tracking")
+        val off = root.resolve("off/test.zig")
+        val measured = root.resolve("profile/test.zig")
+        val normal = root.resolve("normal/test.zig")
+        assertEquals(0, run("compile", src, "--no-generic-tracking", "--emit-index", "-o", off.toString(),
+            "--next", src, "--profile-generics", "--emit-index", "-o", measured.toString(),
+            "--next", src, "--emit-index", "-o", normal.toString()), stderr.toString())
+        assertEquals(1, Regex("dependencyTimeNs=").findAll(stdout.toString()).count())
+        assertEquals(off.readText(), normal.readText())
+        assertEquals(measured.readText(), normal.readText())
+        val index = root.resolve("normal/test.kzig.json").readText()
+        assertContains(index, "genericDependencies")
+        assertEquals(index, root.resolve("profile/test.kzig.json").readText())
+        assertFalse("genericDependencies" in root.resolve("off/test.kzig.json").readText())
+    }
+
     @Test fun coreOptionsArePerInvocationAndDoNotOpenUserPackages() {
         val good = root.resolve("Bits.kt").apply { writeText("fun population(n: Int) = n.countOneBits()") }
         val first = root.resolve("one.zig")

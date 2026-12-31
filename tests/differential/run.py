@@ -102,8 +102,15 @@ def parse_inputs(seed):
 
 def check_program(name, args, classes, jars, stdlib):
     source = ROOT / "tests/testData/inputs" / (name + ".kt")
+    # Keep the oracle's type arguments and bodies identical. This marker only
+    # admits an unconstrained parameter in the kZig frontend.
+    markers = []
+    if "@kzig.AllowAnyBound" in source.read_text():
+        marker = DEST / "AllowAnyBound.kt"
+        marker.write_text("package kzig\n@Target(AnnotationTarget.TYPE_PARAMETER) annotation class AllowAnyBound\n")
+        markers.append(marker)
     run(JAVA / "java", "-cp", jars, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib",
-        "-no-reflect", "-cp", stdlib, "-d", classes, source)
+        "-no-reflect", "-cp", stdlib, "-d", classes, *markers, source)
     expected = run(JAVA / "java", "-cp", str(classes) + os.pathsep + jars, name + "Kt", *args)
     (DEST / (name + "-jvm.txt")).write_text(expected)
     zig = DEST / (name + ".zig")

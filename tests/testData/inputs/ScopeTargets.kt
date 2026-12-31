@@ -9,7 +9,7 @@ private fun decode(n: Int, target: MemoryScope = LocalMemory): Message = arena {
 }
 
 private fun MemoryScope.relay(n: Int): Message = decode(n, this)
-private inline fun <T> create(target: MemoryScope, produce: () -> T): T = target { produce() }
+private inline fun <@kzig.AllowAnyBound T> create(target: MemoryScope, produce: () -> T): T = target { produce() }
 
 @CExport
 fun scope_targets(n: Int): Int {

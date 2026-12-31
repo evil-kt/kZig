@@ -6,6 +6,8 @@ build/
 local.properties
 *.klib
 *.kzig.json
+*.kzast
+*.kza
 
 # Zig and native build outputs
 .zig-cache/

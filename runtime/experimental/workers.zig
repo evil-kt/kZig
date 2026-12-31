@@ -2,12 +2,13 @@
 // into it. Published shared data is opened from a typed token by user code.
 threadlocal var kzt_worker_active = false;
 
-fn kzt_parallel(
+pub fn kzt_parallel(
     comptime entry: anytype,
     allocator: kzt_std.mem.Allocator,
     count: i32,
     inputs: anytype,
     comptime stress: bool,
+    comptime result_id: u32,
 ) kzt_Result(kzt_Ref) {
     if (kzt_worker_active) return .{ .failure = kzt_error(5, null) };
     if (comptime @hasDecl(kzt_mod, "kzt_holds_monitor")) {
@@ -15,7 +16,7 @@ fn kzt_parallel(
     }
     if (count < 0 or count > 64) return .{ .failure = kzt_error(4, null) };
     const size: usize = @intCast(count);
-    const seq = kzt_Seq(i32).init(allocator, count, true) catch return .{ .failure = kzt_error(10, null) };
+    const seq = kzt_Seq(i32).init(allocator, count, result_id) catch return .{ .failure = kzt_error(10, null) };
     if (size == 0) return .{ .value = kzt_sequence_handle(seq) };
     var roots: [1]kzt_GC.Root = undefined;
     var frame: kzt_GC.Frame = undefined;
@@ -106,6 +107,6 @@ fn kzt_parallel(
             },
         }
     }
-    seq.len = size;
+    seq.meta.len = @intCast(size);
     return .{ .value = kzt_sequence_handle(seq) };
 }

@@ -136,7 +136,8 @@ internal class InlineCalls(private val body: Body) {
                 }
                 val result = body.types.resolve(target.returnType, source, target)
                 val block = target.body as? IrBlockBody ?: source.fail(target, "missing callback body")
-                Block(bindings, expand(target, block.statements, result), source.at(target))
+                Block(bindings, expand(target, block.statements, result), source.at(target),
+                    inlineConstraints = body.types.constraints(target))
             } finally {
                 enter(previous)
             }
@@ -163,6 +164,7 @@ internal class InlineCalls(private val body: Body) {
             val supplied = node.typeArguments.map {
                 types.resolve(it ?: caller.fail(node, "inline type argument required"), caller, node)
             }
+            if (callback == null) types.rules.use(callee, supplied, caller.at(node), node.typeArguments, types.typeArguments)
             val values = mutableMapOf<Int, Expression>()
             val functions = mutableMapOf<Int, Callback>()
             val destinations = mutableMapOf<Int, RegionKind>()
@@ -211,7 +213,7 @@ internal class InlineCalls(private val body: Body) {
             }
             val block = callee.body as? IrBlockBody ?: declaration.fail(callee, "inline body unavailable")
             val value = expand(callee, block.statements, result)
-            return Block(prefix, value, caller.at(node))
+            return Block(prefix, value, caller.at(node), inlineConstraints = types.constraints(callee))
         } finally {
             enter(original)
         }

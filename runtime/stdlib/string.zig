@@ -6,11 +6,11 @@ pub const kzt_Text = extern struct {
     len: u32,
     storage: Domain,
 
-    fn from(units: []const u16) kzt_Text {
+    pub fn from(units: []const u16) kzt_Text {
         return .{ .data = units.ptr, .len = @intCast(units.len), .storage = .literal };
     }
 
-    fn owned(allocator: kzt_std.mem.Allocator, units: []const u16) kzt_Text {
+    pub fn owned(allocator: kzt_std.mem.Allocator, units: []const u16) kzt_Text {
         if (units.len == 0) return from(&.{});
         var text = from(units);
         text.storage = .scoped;
@@ -33,22 +33,22 @@ pub const kzt_Text = extern struct {
         if (self.storage != .literal and self.len != 0) tracer.mark(@intFromPtr(self.data));
     }
 
-    fn slice(self: kzt_Text) []const u16 {
+    pub fn slice(self: kzt_Text) []const u16 {
         self.kztTransfer();
         return self.data[0..self.len];
     }
 
-    fn size(self: kzt_Text) i32 {
+    pub fn size(self: kzt_Text) i32 {
         return @intCast(self.len);
     }
 
-    fn hashCode(self: kzt_Text) i32 {
+    pub fn hashCode(self: kzt_Text) i32 {
         var hash: i32 = 0;
         for (self.slice()) |c| hash = hash *% 31 +% @as(i32, c);
         return hash;
     }
 
-    fn equals(self: kzt_Text, other: kzt_Text) bool {
+    pub fn equals(self: kzt_Text, other: kzt_Text) bool {
         return kzt_std.mem.eql(u16, self.slice(), other.slice());
     }
 
@@ -59,7 +59,7 @@ pub const kzt_Text = extern struct {
         };
     }
 
-    fn compare(self: kzt_Text, other: kzt_Text) i32 {
+    pub fn compare(self: kzt_Text, other: kzt_Text) i32 {
         const n = @min(self.len, other.len);
         for (self.slice()[0..n], other.slice()[0..n]) |a, b| {
             if (a != b) return @as(i32, a) - @as(i32, b);
@@ -67,12 +67,12 @@ pub const kzt_Text = extern struct {
         return self.size() - other.size();
     }
 
-    fn blank(self: kzt_Text) bool {
+    pub fn blank(self: kzt_Text) bool {
         for (self.slice()) |unit| if (!isSpace(unit)) return false;
         return true;
     }
 
-    fn trimmed(self: kzt_Text, allocator: kzt_std.mem.Allocator) !kzt_Text {
+    pub fn trimmed(self: kzt_Text, allocator: kzt_std.mem.Allocator) !kzt_Text {
         self.kztTransfer();
         var begin: usize = 0;
         var end = self.len;
@@ -82,11 +82,11 @@ pub const kzt_Text = extern struct {
         return owned(allocator, try allocator.dupe(u16, self.data[begin..end]));
     }
 
-    fn get(self: kzt_Text, index: i32) u16 {
+    pub fn get(self: kzt_Text, index: i32) u16 {
         return self.slice()[@intCast(index)];
     }
 
-    fn concat(a: kzt_Text, allocator: kzt_std.mem.Allocator, b: kzt_Text) !kzt_Text {
+    pub fn concat(a: kzt_Text, allocator: kzt_std.mem.Allocator, b: kzt_Text) !kzt_Text {
         if (a.len + b.len > 0x7fffffff) return error.OutOfMemory;
         const units = try allocator.alloc(u16, a.len + b.len);
         @memcpy(units[0..a.len], a.slice());
@@ -94,31 +94,31 @@ pub const kzt_Text = extern struct {
         return owned(allocator, units);
     }
 
-    fn part(self: kzt_Text, allocator: kzt_std.mem.Allocator, start: i32, end: i32) !kzt_Text {
+    pub fn part(self: kzt_Text, allocator: kzt_std.mem.Allocator, start: i32, end: i32) !kzt_Text {
         if (start < 0 or end < start or end > self.size()) return error.Bounds;
         return owned(allocator, try allocator.dupe(u16, self.slice()[@intCast(start)..@intCast(end)]));
     }
 
-    fn chars(self: kzt_Text, comptime Seq: type, allocator: kzt_std.mem.Allocator) !*Seq {
-        const dest = try Seq.init(allocator, self.size(), true);
+    pub fn chars(self: kzt_Text, comptime Seq: type, comptime id: u32, allocator: kzt_std.mem.Allocator) !*Seq {
+        const dest = try Seq.init(allocator, self.size(), id);
         @memcpy(dest.items, self.slice());
-        dest.len = dest.items.len;
+        dest.meta.len = @intCast(dest.items.len);
         return dest;
     }
 
-    fn fromChars(seq: anytype, allocator: kzt_std.mem.Allocator) !kzt_Text {
-        return owned(allocator, try allocator.dupe(u16, seq.items[0..seq.len]));
+    pub fn fromChars(seq: anytype, allocator: kzt_std.mem.Allocator) !kzt_Text {
+        return owned(allocator, try allocator.dupe(u16, seq.items[0..seq.meta.len]));
     }
 
-    fn fromCharRange(seq: anytype, allocator: kzt_std.mem.Allocator, start: i32, count: i32) !kzt_Text {
+    pub fn fromCharRange(seq: anytype, allocator: kzt_std.mem.Allocator, start: i32, count: i32) !kzt_Text {
         if (start < 0 or count < 0) return error.Bounds;
         const begin: usize = @intCast(start);
         const n: usize = @intCast(count);
-        if (begin > seq.len or n > seq.len - begin) return error.Bounds;
+        if (begin > seq.meta.len or n > seq.meta.len - begin) return error.Bounds;
         return owned(allocator, try allocator.dupe(u16, seq.items[begin..][0..n]));
     }
 
-    fn scalar(value: anytype, allocator: kzt_std.mem.Allocator) !kzt_Text {
+    pub fn scalar(value: anytype, allocator: kzt_std.mem.Allocator) !kzt_Text {
         if (@TypeOf(value) == u16) return owned(allocator, try allocator.dupe(u16, &.{value}));
         var buf: [64]u8 = undefined;
         const bytes = if (comptime @typeInfo(@TypeOf(value)) == .float)
@@ -158,14 +158,14 @@ pub const kzt_Text = extern struct {
         return buffer[0..end];
     }
 
-    fn read(allocator: kzt_std.mem.Allocator, address: i64, length: i32) !kzt_Text {
+    pub fn read(allocator: kzt_std.mem.Allocator, address: i64, length: i32) !kzt_Text {
         if (length == 0) return from(&.{});
         if (address <= 0 or length < 0) return error.InvalidSlice;
         const bytes: [*]const u8 = @ptrFromInt(@as(usize, @intCast(address)));
         return owned(allocator, try kzt_std.unicode.utf8ToUtf16LeAlloc(allocator, bytes[0..@intCast(length)]));
     }
 
-    fn write(self: kzt_Text, allocator: kzt_std.mem.Allocator, address: i64, capacity: i32) !i32 {
+    pub fn write(self: kzt_Text, allocator: kzt_std.mem.Allocator, address: i64, capacity: i32) !i32 {
         if (capacity < 0) return error.InvalidSlice;
         const bytes = try kzt_std.unicode.utf16LeToUtf8Alloc(allocator, self.slice());
         defer allocator.free(bytes);

@@ -8,7 +8,10 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
     private val done = linkedSetOf<RecordType>()
     private val active = mutableSetOf<RecordType>()
 
-    fun plan(records: Collection<RecordType>, defaultC: Boolean): List<RecordType> {
+    fun plan(records: Collection<RecordType>, defaultC: Boolean, deferBounds: Boolean = false): List<RecordType> {
+        // The containment graph includes nullable and depth-limited fields.
+        // A cutoff on physical expansion cannot close a recursive value cycle.
+        records.forEach { checkFinite(it, emptyList()) }
         val pending = ArrayDeque<RecordType>()
         for (record in records) {
             if (record.explicitC && record.identity) fail(record.source, "@CStruct requires a value type: $record")
@@ -19,9 +22,11 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
         }
         while (pending.isNotEmpty()) {
             val record = pending.removeFirst()
+            if (record.mustAuto) fail(record.source, "layout constraint conflict: ${record.cReason} requires C layout, but $record has @MustAuto")
             if (record.fields.isEmpty()) fail(record.source, "empty C structure: ${record.cReason}")
             for (field in record.fields) {
                 val path = "${record.cReason}.${field.name} -> ${field.type}"
+                if (field.inlineDepth != null) fail(field.source, "@Inline field in C layout: $path")
                 when (val nested = field.type) {
                     is RecordType -> {
                         if (nested.enumeration) fail(field.source, "enum in C layout, export an explicit integer: $path")
@@ -41,22 +46,65 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
                 }
             }
         }
-        records.forEach { layout(it, emptyList()) }
+        for (record in done) try {
+            layout(record)
+        } catch (_: ArithmeticException) {
+            fail(record.source, "layout of $record exceeds the supported size in bytes")
+        }
+        if (!deferBounds) validateBounds()
         return done.toList()
     }
 
-    private fun layout(record: RecordType, path: List<String>) {
+    /** A newly discovered C owner can change the size of an existing child. */
+    internal fun validateBounds() {
+        for (record in done) with(record.layout) {
+            record.bounds.violation(size, alignment)?.let {
+                fail(record.source, "$it for $record: size=$size align=$alignment" +
+                    (record.cReason?.let { reason -> " via $reason" } ?: ""))
+            }
+        }
+    }
+
+    private fun checkFinite(record: RecordType, path: List<String>) {
         if (record in done) return
         if (!active.add(record)) {
             fail(record.source, "infinite inline layout: ${(path + record.qualifiedName).joinToString(" -> ")}")
         }
         for (field in record.fields) {
             val type = (field.type as? OptionalType)?.payload ?: field.type
-            if (type is RecordType && !type.identity) layout(type, path + "$record.${field.name}")
+            if (type is RecordType && !type.identity) checkFinite(type, path + "$record.${field.name}")
         }
-        val physical = if (record.cLayout) record.fields.toList() else {
-            record.fields.sortedByDescending { alignment(it.type) }
+        active.remove(record)
+        done.add(record)
+    }
+
+    /** Expand source paths, never the child's sorted storage. In particular,
+     * a C child contributes no padding or ordering constraint to its host. */
+    private fun fields(record: RecordType): List<Field> = buildList {
+        fun expand(path: List<Field>, remaining: Int) {
+            val leaf = path.last()
+            val t = leaf.type
+            if (remaining > 0 && t is RecordType && !t.identity && !t.enumeration && t.fields.isNotEmpty()) {
+                for (child in t.fields) expand(path + child, remaining - 1)
+            } else {
+                if (size >= 65536) fail(leaf.source, "layout of $record exceeds the physical field budget (65536)")
+                add(Field(path.joinToString(".") { it.name }, t, leaf.mutable, leaf.source, expandedPath = path))
+            }
         }
+        for (field in record.fields) {
+            val depth = field.inlineDepth
+            if (depth == null) add(field) else {
+                val type = field.type
+                if (depth < 1 || type !is RecordType || type.identity || type.enumeration || type.fields.isEmpty()) {
+                    fail(field.source, "@Inline requires a concrete, non-null value class at $record.${field.name}, found $type")
+                }
+                expand(listOf(field), depth)
+            }
+        }
+    }
+
+    private fun layout(record: RecordType) {
+        val physical = if (record.cLayout) record.fields.toList() else fields(record).sortedByDescending { alignment(it.type) }
         var end = 0
         val offsets = linkedMapOf<Field, Int>()
         val scan = mutableListOf<Int>()
@@ -75,20 +123,18 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
         }
         val alignment = physical.maxOfOrNull { alignment(it.type) } ?: 1
         record.layout = Layout(align(end.coerceAtLeast(1), alignment), alignment, physical, offsets, scan)
-        active.remove(record)
-        done.add(record)
     }
 
-    private fun size(type: KType): Int = when (type) {
+    fun size(type: KType): Int = when (type) {
         is ExceptionType -> error("exception field must be rejected before layout")
-        is DynamicType, TextType -> 2 * pointerBytes
+        TextType -> 2 * pointerBytes
         is Scalar -> type.bytes
         is OptionalType -> align(Math.addExact(size(type.payload), 1), alignment(type.payload))
-        is SequenceType, is RefType -> pointerBytes
+        is SequenceType, is RefType, is DynamicType -> pointerBytes
         is RecordType -> if (type.identity) pointerBytes else type.layout.size
     }
 
-    private fun alignment(type: KType): Int = when (type) {
+    fun alignment(type: KType): Int = when (type) {
         is ExceptionType -> error("exception field must be rejected before layout")
         is DynamicType, TextType -> pointerBytes
         is Scalar -> type.bytes

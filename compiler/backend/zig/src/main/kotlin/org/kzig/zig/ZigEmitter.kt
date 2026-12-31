@@ -2,268 +2,244 @@ package org.kzig.zig
 
 import org.kzig.core.*
 import org.kzig.ir.*
-import org.kzig.ir.Function
+import org.kzig.zig.ZigNode.*
 
+/** Source inspection and direct native builds consume exactly the same typed tree. */
 class ZigEmitter {
-    fun emit(program: Program, outputName: String): GeneratedFile {
-        val lines = mutableListOf<String>()
-        val mappings = mutableListOf<SourceMapping>()
-        val target = program.profile.resolvedTarget
-        if (target.name != "native") {
-            val checks = buildList {
-                if (target.zigArch == "native") add("(kzt_target.cpu.arch != .aarch64 and kzt_target.cpu.arch != .x86_64)")
-                else add("kzt_target.cpu.arch != .${target.zigArch}")
-                if (target.targetOS != "native") add("kzt_target.os.tag != .${target.targetOS}")
-                target.zigAbi?.let { add("kzt_target.abi != .$it") }
-            }
-            lines += "comptime {"
-            lines += "    const kzt_target = @import(\"builtin\").target;"
-            lines += "    if (${checks.joinToString(" or ")})"
-            lines += "        @compileError(\"kZig expects ${target.name}\");"
-            if (target.targetLib == "none") {
-                lines += "    if (@import(\"builtin\").link_libc)"
-                lines += "        @compileError(\"kZig targetLib=none cannot be compiled with -lc\");"
-            }
-            if (target.targetArch == "armv8a") {
-                lines += "    if (!@import(\"std\").Target.aarch64.featureSetHas(kzt_target.cpu.features, .v8a))"
-                lines += "        @compileError(\"kZig expects armv8a, use -mcpu=${target.zigCpu} or a compatible CPU\");"
-            }
-            lines += "}"
-        }
-        if (program.entry != null || program.allocatorUsers.isNotEmpty() || program.usesSequences ||
-            program.usesManual || program.usesRegions || program.usesText || program.monitorTypes.isNotEmpty()
-        ) {
-            lines += runtime("memory/context").lines()
-            lines += runtime("platform/allocator").lines()
-        }
-        if (program.localGc) {
-            lines += runtime("gc/heap").lines()
-            val entry = runtime("gc/entry")
-            lines += (if (program.profile.threads) entry else entry.replace("threadlocal var", "var")).lines()
-        }
-        if (program.sharedGc) {
-            lines += runtime("gc/shared").lines()
-            if ("weak-roots" in program.capabilities) {
-                lines += runtime("gc/weak").lines()
-                lines += runtime("gc/weak_entry").lines()
-            }
-            lines += runtime("gc/shared_entry").lines()
-            if ("workers" in program.capabilities) lines += runtime("gc/worker_entry").lines()
-        }
-        if (program.usesOptional) lines += runtime("memory/optional").lines()
-        if (program.usesText || program.entry != null) lines += runtime("stdlib/string").lines()
-        if ("integer-parsing" in program.capabilities) lines += runtime("stdlib/integer").lines()
-        if (program.entry != null) {
-            lines += "const kzt_single_threaded = ${!program.profile.threads};"
-            lines += runtime("platform/hosted").lines()
-            if ("process-input" in program.capabilities) lines += runtime("platform/lines").lines()
-        }
-        if (program.usesSequences) lines += runtime("stdlib/sequence").lines()
-        if ("process-arguments" in program.capabilities) lines += runtime("platform/arguments").lines()
-        if ("workers" in program.capabilities) lines += runtime("experimental/workers").lines()
-        if ("experimental-tasks" in program.capabilities) {
-            lines += "const kzt_tasks = struct {"
-            lines += runtime("experimental/task").prependIndent("    ").lines()
-            lines += "};"
-        }
-        if (program.throwing.isNotEmpty()) {
-            if (program.traces) {
-                val trace = runtime("exception/trace")
-                lines += (if (program.profile.threads) trace else trace.replace("threadlocal var", "var")).lines()
-            }
-            if ("sdk-diagnostics" in program.capabilities) lines += runtime("exception/sdk").lines()
-            val flow = runtime("exception/flow")
-            lines += (if (program.profile.threads) flow else flow.replace("threadlocal var", "var")).lines()
-        }
-        val hasObjects = program.records.any { it.identity }
-        if (program.usesRefs || hasObjects || program.sharedGc || program.usesSequences) lines += runtime("memory/ref").lines()
-        if (program.usesSequences || hasObjects && (program.allocatorUsers.isNotEmpty() || program.snapshotTypes.isNotEmpty())) lines += runtime("memory/object").lines()
-        if (program.usesManual || program.usesRegions) lines += runtime("memory/region").lines()
-        if (program.usesManual) lines += runtime("memory/manual").lines()
-        if (program.monitorTypes.isNotEmpty()) {
-            val types = program.monitorTypes.joinToString(" or ") { "T == ${name(it.name)}" }
-            lines += "pub fn kzt_monitored(comptime T: type) bool { return $types; }"
-            lines += runtime("memory/monitor").lines()
-        }
-        if (program.usesDynamic) lines += program.dynamicHelpers()
-        if ("erased-text" in program.capabilities) lines += program.displayHelpers()
-        for (record in program.records) {
-            if (lines.isNotEmpty()) lines += ""
-            lines += recordDefinition(record)
-        }
-        lines += program.snapshotHelpers()
-        // Helpers and record definitions share the outer namespace. Source
-        // names cannot shadow runtime locals such as "a", "result" or "roots".
-        val grouped = lines.isNotEmpty()
-        if (grouped) lines += "const kzt_program = struct {"
-        val start = lines.size
-        for (function in program.functions) {
-            for (task in function.tasks) lines += taskFrame(program, function, task)
-            if (lines.isNotEmpty()) lines += ""
-            val location = function.location
-            val path = location.path.replace('\\', '/').replace('\n', '_').replace('\r', '_')
-            lines += "// $path:${location.start.line}"
-            mappings += SourceMapping(lines.size + 1, location)
-            lines += emitFunction(function, program)
-        }
-        if (grouped) {
-            for (i in start until lines.size) if (lines[i].isNotBlank()) lines[i] = "    " + lines[i]
-            lines += "};"
-            lines += "comptime { _ = kzt_program; }"
-        }
-        val entry = program.entry
-        if (entry != null) {
-            if (entry.symbol in program.throwing) lines += program.reportUnhandled()
-            lines += ""
-            lines += "pub fn main(init: kzt_std.process.Init) u8 {"
-            lines += "    kzt_io = init.io;"
-            lines += "    kzt_io_allocator = init.gpa;"
-            val binding = if (entry.result == Scalar.INT) "const kzt_status = " else ""
-            val input = if (entry.parameters.isEmpty()) "" else "init"
-            lines += "    ${binding}kzt_program.${entry.symbol}($input);"
-            if (entry.symbol in program.throwing) {
-                lines += "    if (kzt_error_code != 0) return 1;"
-            }
-            lines += if (entry.result == Scalar.INT) "    return @truncate(@as(u32, @bitCast(kzt_status)));" else "    return 0;"
-            lines += "}"
-        }
-        return GeneratedFile(outputName, lines.joinToString("\n", postfix = "\n"), mappings)
-    }
+    fun emit(program: Program, outputName: String): GeneratedFile =
+        module(program, outputName, direct = false, inspect = false).single()
+}
 
-    private fun emitFunction(fn: Function, program: Program): List<String> = buildList {
-        val writer = BodyWriter(program, fn)
-        val throwing = fn.symbol in program.throwing
-        val wrapped = throwing && fn.linkage == Linkage.EXPORT
-        val body = writer.statements(fn.body)
-        val prologue = writer.frame(fn.parameters)
-        val usesRoot = writer.usesRootAllocator || fn.parameters.any { it.promoted }
-        val allocator = fn.symbol in program.allocatorArguments
-        check(!usesRoot || allocator) { "missing caller allocator for ${fn.symbol}" }
-        val args = mutableListOf<String>()
-        if (allocator && (fn.linkage == Linkage.INTERNAL || wrapped)) {
-            val binding = if (usesRoot) "kzt_ctx" else "_"
-            args += "$binding: kzt_std.mem.Allocator"
-        }
-        args += fn.parameters.mapIndexed { index, it ->
-            val binding = when {
-                fn.linkage != Linkage.EXTERNAL && !it.read -> "_"
-                it.promoted -> "kzt_arg_$index"
-                else -> name(it.name)
+class ZigAstEmitter {
+    fun direct(program: Program, outputName: String): GeneratedFile =
+        module(program, outputName, direct = true, inspect = false).single()
+    fun emit(program: Program, outputName: String): List<GeneratedFile> =
+        module(program, outputName, direct = false, inspect = true)
+}
+
+private fun module(program: Program, name: String, direct: Boolean, inspect: Boolean): List<GeneratedFile> {
+    val runtime = program.runtimePlan()
+    val roots = program.declarations(runtime.units.isNotEmpty())
+    return ZigTree(runtime, direct, inspect).emit(name, roots)
+}
+
+private fun Program.declarations(hasRuntime: Boolean): List<Z> = buildList {
+    val target = profile.resolvedTarget
+    if (target.name != "native") add(targetChecks(target))
+    if (records.any { it.identity } || usesDynamic) addAll(typeTable())
+    if (monitorTypes.isNotEmpty()) {
+        val matches = monitorTypes.map { id("T").eq(id(name(it.name))) }.joined("or", false)
+        add(ZFn("", "kzt_monitored", listOf("T" to id("type")), id("bool"), block(ret(matches)),
+            comptime = setOf(0), public = true))
+    }
+    if (usesDynamic) addAll(dynamicHelpers())
+    if ("erased-text" in capabilities) addAll(displayHelpers())
+    for (record in records) addAll(recordDefinition(record))
+    addAll(snapshotHelpers())
+
+    // Isolate user symbols from Runtime names and generated helper locals.
+    val grouped = hasRuntime || isNotEmpty()
+    val members = buildList<Z> {
+        for (function in functions) {
+            for (task in function.tasks) add(taskFrame(this@declarations, function, task))
+            fun emit(view: ProjectedMethod?) {
+                val emitted = lowerFunction(function, view)
+                add(Located(emitted.first(), function.location, view == null))
+                addAll(emitted.drop(1))
             }
-            val pointer = if (it.receiver && it.written) "*" else ""
-            val repr = if (it.cBuffer) "${abiType(it)}, kzt_count_$index: i32"
-                else if (fn.linkage == Linkage.EXTERNAL) abiType(it) else type(it.type)
-            "$binding: $pointer$repr"
+            emit(null)
+            for (view in projectedMethods.keys) if (view.symbol == function.symbol) emit(view)
         }
-        val target = if (wrapped) "kzt_body_${fn.symbol}" else fn.symbol
-        val result = if (throwing) "kzt_Result(${if (fn.result == Scalar.NEVER) "void" else type(fn.result)})" else type(fn.result)
-        val signature = "fn ${name(target)}(${args.joinToString()}) $result"
-        if (fn.linkage == Linkage.EXTERNAL) {
-            add("extern $signature;")
-            return@buildList
+    }
+    if (grouped) {
+        add(letZ("kzt_program", Container(members)))
+        add(Prefix("comptime", block(id("_").assign(id("kzt_program")))))
+    } else addAll(members)
+    entry?.let {
+        if (it.symbol in throwing) add(reportUnhandled())
+        add(mainFunction(it))
+    }
+}
+
+private fun targetChecks(target: CompilationTarget): Z {
+    val builtin = invoke("@import", string("builtin"))
+    val actual = id("kzt_target")
+    val cpu = actual.dot("cpu")
+    val arch = cpu.dot("arch")
+    val checks = buildList<Z> {
+        if (target.zigArch == "native") add(arch.ne(tag("aarch64")).op("and", arch.ne(tag("x86_64"))).group())
+        else add(arch.ne(tag(target.zigArch)))
+        if (target.targetOS != "native") add(actual.dot("os").dot("tag").ne(tag(target.targetOS)))
+        target.zigAbi?.let { add(actual.dot("abi").ne(tag(it))) }
+    }
+    return Prefix("comptime", ZBlock(buildList {
+        add(letZ("kzt_target", builtin.dot("target")))
+        add(checkLayout(checks.joined("or", false), "kZig expects ${target.name}"))
+        if (target.targetLib == "none")
+            add(checkLayout(builtin.dot("link_libc"), "kZig targetLib=none cannot be compiled with -lc"))
+        if (target.targetArch == "armv8a") {
+            val arm = invoke("@import", string("std")).dot("Target").dot("aarch64")
+            add(checkLayout(arm.call("featureSetHas", cpu.dot("features"), tag("v8a")).not(),
+                "kZig expects armv8a, use -mcpu=${target.zigCpu} or a compatible CPU"))
         }
-        if (wrapped) addAll(wrapper(fn, allocator, program))
-        val modifier = if (fn.linkage == Linkage.EXPORT && !wrapped && !fn.entry) "export " else ""
-        add("$modifier$signature {")
+    }))
+}
+
+private fun Program.lowerFunction(fn: PhysicalFunction, view: ProjectedMethod?): List<Z> = buildList {
+    fieldReaders[fn.symbol]?.let { offset ->
+        val scalar = ty(fn.result)
+        val ptr = ZPtr(scalar, readOnly = true, alignment = num(1))
+        val address = invoke("@intFromPtr", id("ref").call("ptr", id("u8"))).op("+", num(offset))
+        add(ZFn("", name(fn.symbol), listOf("ref" to id("kzt_Ref")), scalar,
+            block(letZ("field", invoke("@ptrFromInt", address), ptr), ret(id("field").deref()))))
+        return@buildList
+    }
+    val writer = AstBody(this@lowerFunction, fn, view = view)
+    val throwing = fn.symbol in throwing
+    val wrapped = throwing && fn.linkage == Linkage.EXPORT
+    val body = writer.statements(fn.body)
+    val prologue = writer.frame(fn.parameters)
+    val usesRoot = writer.usesRootAllocator || fn.parameters.any { it.promoted }
+    val allocator = fn.symbol in allocatorArguments
+    check(!usesRoot || allocator) { "missing caller allocator for ${fn.symbol}" }
+    val args = mutableListOf<Pair<String, Z>>()
+    if (allocator && (fn.linkage == Linkage.INTERNAL || wrapped))
+        args += (if (usesRoot) "kzt_ctx" else "_") to allocatorType()
+    val external = fn.linkage == Linkage.EXTERNAL
+    fn.parameters.forEachIndexed { index, slot ->
+        val binding = when {
+            !external && !slot.read -> "_"
+            slot.promoted -> "kzt_arg_$index"
+            else -> name(slot.name)
+        }
+        val repr = if (index == 0 && view != null) id(name(view.owner.name))
+            else if (slot.cBuffer || external) abiType(slot) else ty(slot.type)
+        args += binding to if (slot.receiver && slot.written) ZPtr(repr) else repr
+        if (slot.cBuffer) args += "kzt_count_$index" to id("i32")
+    }
+    val target = if (view != null) projectedMethods.getValue(view)
+        else if (wrapped) "kzt_body_${fn.symbol}" else fn.symbol
+    val resultType = if (throwing) invoke("kzt_Result", if (fn.result == Scalar.NEVER) id("void") else ty(fn.result)) else ty(fn.result)
+    if (wrapped) add(wrapper(fn, allocator))
+    val modifier = when {
+        external -> "extern"
+        fn.extracted != null -> "noinline"
+        fn.linkage == Linkage.EXPORT && !wrapped && !fn.entry -> "export"
+        else -> ""
+    }
+    val block = if (external) null else ZBlock(buildList {
         if (usesRoot && fn.linkage == Linkage.EXPORT && !wrapped && !fn.entry) {
-            add("    var kzt_heap = kzt_std.heap.ArenaAllocator.init(kzt_backing());")
-            add("    defer kzt_heap.deinit();")
-            add("    const kzt_ctx = kzt_heap.allocator();")
+            addAll(heapPrologue())
+            add(letZ("kzt_ctx", id("kzt_heap").call("allocator")))
         }
-        addAll(prologue.map { "    $it" })
+        addAll(prologue)
         fn.parameters.forEachIndexed { index, p ->
-            if (p.promoted) add("    const ${name(p.name)} = kzt_new(${type(p.type)}, kzt_ctx, kzt_arg_$index) catch return .{ .failure = kzt_error(10, null) };")
+            if (p.promoted) add(letZ(name(p.name),
+                invoke("kzt_new", ty(p.type), id("kzt_ctx"), id("kzt_arg_$index"))
+                    .catching(ret(result("failure", invoke("kzt_error", num(10), id("null")))))))
         }
-        addAll(body.lines().filter { it.isNotEmpty() }.map { "    $it" })
-        if (throwing && fn.result == Scalar.UNIT && !fn.body.terminates()) add("    return .{ .value = {} };")
-        add("}")
-    }
+        addAll(body)
+        if (throwing && fn.result == Scalar.UNIT && !fn.body.terminates()) add(ret(result("value", UnitLiteral)))
+    })
+    add(ZFn(modifier, name(target), args, resultType, block))
+}
 
-    private fun wrapper(fn: Function, allocator: Boolean, program: Program): List<String> = buildList {
-        val processArgs = fn.entry && fn.parameters.isNotEmpty()
-        val arguments = if (processArgs) "kzt_init: kzt_std.process.Init"
-            else fn.parameters.joinToString { "${name(it.name)}: ${abiType(it)}" }
-        val args = mutableListOf<String>()
-        val public = if (fn.entry) "" else "export "
-        add("${public}fn ${name(fn.symbol)}($arguments) ${type(fn.result)} {")
-        add("    kzt_error_code = 0;")
-        if (program.traces) add("    kzt_last_trace = .{};")
-        if (program.sharedGc && allocator) {
-            add("    var kzt_registration = kzt_Registration{};")
-            add("    kzt_registration.enter();")
-            add("    defer kzt_registration.leave();")
+internal fun allocatorType() = id("kzt_std").dot("mem").dot("Allocator")
+private fun initType() = id("kzt_std").dot("process").dot("Init")
+private fun heapPrologue() = listOf(
+    varZ("kzt_heap", id("kzt_std").dot("heap").dot("ArenaAllocator").call("init", invoke("kzt_backing"))),
+    defer(id("kzt_heap").call("deinit")),
+)
+
+private fun Program.wrapper(fn: PhysicalFunction, allocator: Boolean): Z {
+    val processArgs = fn.entry && fn.parameters.isNotEmpty()
+    val parameters = if (processArgs) listOf("kzt_init" to initType())
+        else fn.parameters.map { name(it.name) to abiType(it) }
+    val args = mutableListOf<Z>()
+    val status = id("kzt_error_code")
+    val trace = id("kzt_last_trace")
+    val current = id("kzt_current").present()
+    val fallback = ret(when (fn.result) {
+        Scalar.UNIT -> null
+        Scalar.BOOL -> bool(false)
+        is RecordType -> invoke("@import", string("std")).dot("mem").call("zeroes", ty(fn.result))
+        else -> num(0)
+    })
+    val items = buildList<Z> {
+        add(status.assign(num(0)))
+        if (traces) add(trace.assign(fields()))
+        if (sharedGc && allocator) {
+            val registration = id("kzt_registration")
+            add(varZ("kzt_registration", record(id("kzt_Registration"), emptyList())))
+            add(registration.call("enter"))
+            add(defer(registration.call("leave")))
         }
-        if (allocator && program.localGc && !fn.temporary) {
-            add("    var kzt_heap: kzt_GC.Heap = undefined;")
-            add("    var kzt_owner = kzt_Attachment{};")
-            add("    kzt_owner.attach(&kzt_heap, ${program.profile.gcStress});")
-            add("    defer kzt_owner.detach();")
-            if (program.sharedGc) add("    kzt_thread.?.observeLocal(kzt_current.?);")
-            args += "kzt_current.?.allocator()"
+        if (allocator && localGc && !fn.temporary) {
+            add(id("kzt_GC").dot("Heap").undefinedVar("kzt_heap"))
+            add(varZ("kzt_owner", record(id("kzt_Attachment"), emptyList())))
+            add(id("kzt_owner").call("attach", id("kzt_heap").addr(), bool(profile.gcStress)))
+            add(defer(id("kzt_owner").call("detach")))
+            if (sharedGc) add(id("kzt_thread").present().call("observeLocal", current))
+            args += current.call("allocator")
         } else if (allocator) {
-            add("    var kzt_heap = kzt_std.heap.ArenaAllocator.init(kzt_backing());")
-            add("    defer kzt_heap.deinit();")
-            args += "kzt_heap.allocator()"
-        }
-        val fallback = when (fn.result) {
-            Scalar.UNIT -> ""
-            Scalar.BOOL -> " false"
-            is RecordType -> " @import(\"std\").mem.zeroes(${type(fn.result)})"
-            else -> " 0"
+            addAll(heapPrologue())
+            args += id("kzt_heap").call("allocator")
         }
         if (processArgs) {
-            add("    const kzt_args = kzt_arguments(kzt_init, ${args.single()}) catch |kzt_failure| {")
-            add("        kzt_error_code = if (kzt_failure == error.OutOfMemory) 10 else 4;")
-            add("        kzt_report(kzt_error(kzt_error_code, null));")
-            add("        return$fallback;")
-            add("    };")
-            args += "kzt_args"
-        } else args += fn.parameters.mapIndexed { index, slot ->
-            val ref = slot.type as? RefType ?: return@mapIndexed name(slot.name)
-            val local = "kzt_foreign_$index"
-            add("    var ${local}_storage: kzt_Ref.Descriptor = undefined;")
-            add("    const $local = kzt_Ref.foreign(${type(ref.value)}, ${name(slot.name)}, ${ref.nullable}, &${local}_storage) catch {")
-            add("        kzt_error_code = 4;")
-            add("        return$fallback;")
-            add("    };")
-            local
+            val failure = block(status.assign(ZIf(id("kzt_failure").eq(err("OutOfMemory")), num(10), num(4))),
+                invoke("kzt_report", invoke("kzt_error", status, id("null"))), fallback)
+            val get = invoke("kzt_arguments", id("kzt_init"), num(tag(fn.parameters.single().type)), args.single())
+            add(letZ("kzt_args", get.catching(failure, "kzt_failure")))
+            args += id("kzt_args")
+        } else fn.parameters.forEachIndexed { index, slot ->
+            val ref = slot.type as? RefType
+            if (ref == null) args += id(name(slot.name)) else {
+                val local = "kzt_foreign_$index"
+                val storage = "${local}_storage"
+                add(id("kzt_Ref").dot("Descriptor").undefinedVar(storage))
+                val pointer = id("kzt_Ref").call("foreign", ty(ref.value), id(name(slot.name)), bool(ref.nullable), id(storage).addr())
+                add(letZ(local, pointer.catching(block(status.assign(num(4)), fallback))))
+                args += id(local)
+            }
         }
-        add("    switch (${name("kzt_body_${fn.symbol}")}(${args.joinToString()})) {")
-        add("        .value => |kzt_ok| { kzt_error_code = 0; return kzt_ok; },")
-        add("        .failure => |kzt_ex| {")
-        add("            kzt_error_code = kzt_ex.code;")
-        if (program.traces) add("            kzt_last_trace = kzt_ex.trace;")
-        if (fn.entry) add("            kzt_report(kzt_ex);")
-        add("            return$fallback;")
-        add("        },")
-        add("    }")
-        add("}")
-        add("")
+        val ex = id("kzt_ex")
+        val failure = ZBlock(buildList {
+            add(status.assign(ex.dot("code")))
+            if (traces) add(trace.assign(ex.dot("trace")))
+            if (fn.entry) add(invoke("kzt_report", ex))
+            add(fallback)
+        })
+        add(Switch(Invoke(name("kzt_body_${fn.symbol}"), args), listOf(
+            Case("value", "kzt_ok", block(status.assign(num(0)), ret(id("kzt_ok")))),
+            Case("failure", "kzt_ex", failure),
+        ), true))
     }
+    return ZFn(if (fn.entry) "" else "export", name(fn.symbol), parameters, ty(fn.result), ZBlock(items))
 }
 
-private fun abiType(slot: Slot): String {
-    val qualifier = if (slot.readOnly) "const " else ""
-    if (slot.cBuffer) return "?[*]$qualifier${type((slot.type as SequenceType).element)}"
-    val value = slot.type as? RefType ?: return type(slot.type)
-    return "?*align(1) $qualifier${type(value.value)}"
+internal fun abiType(slot: Slot): Z {
+    if (slot.cBuffer) return Prefix("?", ZPtr(ty((slot.type as SequenceType).element), "[*]", slot.readOnly))
+    val value = slot.type as? RefType ?: return ty(slot.type)
+    return Prefix("?", ZPtr(ty(value.value), readOnly = slot.readOnly, alignment = num(1)))
 }
 
-internal fun type(type: KType): String = when (type) {
-    TextType -> "kzt_Text"
-    is OptionalType -> "kzt_Optional(${type(type.payload)})"
-    is ExceptionType -> "kzt_Throwable"
-    is RefType -> "kzt_Ref"
-    is DynamicType -> "kzt_Dyn"
-    is SequenceType -> "kzt_Ref"
-    is RecordType -> if (type.identity) "kzt_Ref" else name(type.name)
+internal fun ty(type: KType): Z = when (type) {
+    TextType -> id("kzt_Text")
+    is OptionalType -> invoke("kzt_Optional", ty(type.payload))
+    is ExceptionType -> id("kzt_Throwable")
+    is RefType, is SequenceType -> id("kzt_Ref")
+    is DynamicType -> id("kzt_Dyn")
+    is RecordType -> id(if (type.identity) "kzt_Ref" else name(type.name))
+    is Scalar -> id(type(type))
+}
+
+internal fun type(type: Scalar): String = when (type) {
     Scalar.UBYTE -> "u8"
-    Scalar.USHORT -> "u16"
+    Scalar.USHORT, Scalar.CHAR -> "u16"
     Scalar.UINT -> "u32"
     Scalar.ULONG -> "u64"
     Scalar.BYTE -> "i8"
     Scalar.SHORT -> "i16"
-    Scalar.CHAR -> "u16"
     Scalar.LONG -> "i64"
     Scalar.FLOAT -> "f32"
     Scalar.DOUBLE -> "f64"
@@ -273,29 +249,46 @@ internal fun type(type: KType): String = when (type) {
     Scalar.NEVER -> "noreturn"
 }
 
-/** Print the borrowed message while the outer process frame is still alive. */
-private fun Program.reportUnhandled(): List<String> = buildList {
-    add("fn kzt_report(failure: kzt_Throwable) void {")
-    add("    const kind: []const u8 = switch (failure.code) {")
-    for (exception in exceptions) add("        ${exception.code} => ${quoted(exception.name)},")
-    add("        else => \"Throwable\",")
-    add("    };")
-    add("    kzt_std.debug.print(\"uncaught kZig exception {d} ({s})\", .{failure.code, kind});")
-    if ("sdk-diagnostics" in capabilities) {
-        add("    if (kzt_sdk_message(failure, kzt_io_allocator) catch null) |text| {")
-        add("        defer if (failure.detail != null) kzt_io_allocator.free(text.slice());")
-    } else add("    if (failure.message) |text| {")
-    add("        if (kzt_std.unicode.utf16LeToUtf8Alloc(kzt_io_allocator, text.slice())) |bytes| {")
-    add("            defer kzt_io_allocator.free(bytes);")
-    add("            kzt_std.debug.print(\" — {s}\", .{bytes});")
-    add("        } else |_| {}")
-    add("    }")
-    add("    kzt_std.debug.print(\"\\n\", .{});")
-    if (traces) {
-        add("    for (failure.trace.frames[0..failure.trace.len]) |frame| {")
-        add("        kzt_std.debug.print(\"    at {s} ({s}:{d}:{d})\\n\", .{frame.function, frame.file, frame.line, frame.column});")
-        add("    }")
-        add("    if (failure.trace.truncated) kzt_std.debug.print(\"    ... trace truncated\\n\", .{});")
+private fun Program.mainFunction(entry: PhysicalFunction): ZFn {
+    val init = id("init")
+    val lines = buildList<Z> {
+        add(id("kzt_io").assign(init.dot("io")))
+        add(id("kzt_io_allocator").assign(init.dot("gpa")))
+        val input = if (entry.parameters.isEmpty()) emptyList() else listOf(init)
+        val call = Invoke(id("kzt_program").dot(entry.symbol), input)
+        if (entry.result == Scalar.INT) add(letZ("kzt_status", call)) else add(call)
+        if (entry.symbol in throwing) add(ZIf(id("kzt_error_code").ne(num(0)), ret(num(1))))
+        add(ret(if (entry.result == Scalar.INT)
+            invoke("@truncate", cast("u32", invoke("@bitCast", id("kzt_status")))) else num(0)))
     }
-    add("}")
+    return ZFn("", "main", listOf("init" to initType()), id("u8"), ZBlock(lines), public = true)
+}
+
+private fun Program.reportUnhandled(): ZFn {
+    val failure = id("failure")
+    val trace = failure.dot("trace")
+    val alloc = id("kzt_io_allocator")
+    fun print(format: String, vararg args: Z) = id("kzt_std").dot("debug").call("print", string(format), tuple(args.toList()))
+    val arms = exceptions.map { arm(num(it.code), string(it.name)) } + arm(null, string("Throwable"))
+    val lines = buildList<Z> {
+        add(letZ("kind", Switch(failure.dot("code"), arms, true), ZPtr(id("u8"), "[]", true)))
+        add(print("uncaught kZig exception {d} ({s})", failure.dot("code"), id("kind")))
+        val sdk = "sdk-diagnostics" in capabilities
+        val message = if (sdk) invoke("kzt_sdk_message", failure, alloc).catching(id("null")) else failure.dot("message")
+        val slice = id("text").call("slice")
+        val bytes = id("bytes")
+        val convert = id("kzt_std").dot("unicode").call("utf16LeToUtf8Alloc", alloc, slice)
+        add(ZIf(message, ZBlock(buildList {
+            if (sdk) add(defer(ZIf(failure.dot("detail").ne(id("null")), alloc.call("free", slice))))
+            add(ZIf(convert, block(defer(alloc.call("free", bytes)), print(" — {s}", bytes)), UnitLiteral, "bytes", "_"))
+        }), capture = "text"))
+        add(print("\n"))
+        if (traces) {
+            val frame = id("frame")
+            val log = print("    at {s} ({s}:{d}:{d})\n", frame.dot("function"), frame.dot("file"), frame.dot("line"), frame.dot("column"))
+            add(ForEach(Index(trace.dot("frames"), num(0), trace.dot("len")), "frame", block(log)))
+            add(ZIf(trace.dot("truncated"), print("    ... trace truncated\n")))
+        }
+    }
+    return ZFn("", "kzt_report", listOf("failure" to id("kzt_Throwable")), id("void"), ZBlock(lines))
 }

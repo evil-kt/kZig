@@ -1,8 +1,9 @@
-var kzt_io: kzt_std.Io = undefined;
-var kzt_io_allocator: kzt_std.mem.Allocator = undefined;
+const kzt_single_threaded = false;
+pub var kzt_io: kzt_std.Io = undefined;
+pub var kzt_io_allocator: kzt_std.mem.Allocator = undefined;
 var kzt_stdout_lock: kzt_std.atomic.Mutex = .unlocked;
 
-fn kzt_write(text: kzt_Text, newline: bool) !void {
+pub fn kzt_write(text: kzt_Text, newline: bool) !void {
     // Keep any system call's buffer independent of both heaps. No read of
     // managed memory is required between parking and resuming this thread.
     var stack: [2048]u8 = undefined;
@@ -23,6 +24,6 @@ fn kzt_write(text: kzt_Text, newline: bool) !void {
     try kzt_std.Io.File.stdout().writeStreamingAll(kzt_io, bytes[0..used]);
 }
 
-fn kzt_nanos() i64 {
+pub fn kzt_nanos() i64 {
     return @intCast(kzt_std.Io.Timestamp.now(kzt_io, .awake).nanoseconds);
 }

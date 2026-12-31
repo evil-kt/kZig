@@ -16,6 +16,7 @@ ZIG = os.getenv("ZIG", "zig")
 TOOLS = Path(os.getenv("QEMU_ROOT", ROOT / ".kzig/qemu"))
 DATA = Path(os.getenv("QEMU_DATA", TOOLS / "share/qemu"))
 BOARD = ROOT / "runtime/platform/virt-aarch64"
+DIRECT = False
 
 
 def check(ok, message):
@@ -42,7 +43,7 @@ def run(*cmd, reject=None):
 
 
 def compile_source(name, source, target, selection, cpu=None, core=None):
-    code = OUT / (name + ".zig")
+    code = OUT / (name + (".kza" if DIRECT else ".zig"))
     obj = OUT / (name + ".o")
     fixed = core == "isolated"
     flags = ["--no-gc", "--single-threaded"]
@@ -51,6 +52,8 @@ def compile_source(name, source, target, selection, cpu=None, core=None):
     if core:
         library = "tests/platform/sdk-core/isolated" if fixed else "examples/core"
         inputs = [library, "tests/platform/sdk-core/"+Path(source).name, "--sdk=core", "--dump-sdk"]
+    if DIRECT:
+        flags.append("--zig-backend=direct")
     report = run(KZIG, "compile", *inputs, *selection, *flags, "--dump-capabilities",
                  "--emit-index", "--emit-header", "-o", code)
     if fixed:
@@ -58,8 +61,16 @@ def compile_source(name, source, target, selection, cpu=None, core=None):
                     "kotlin.text.substring", "kotlin.text.lowercaseChar", "isolated:", "arena:")
         check(all(x in report for x in expected) and "local-gc:" not in report, report)
         generated = code.read_text()
-        check("FixedBufferAllocator.init" in generated and "ArenaAllocator.init(kzt_backing())" not in generated,
-              "a strict-only graph must not request an ambient backing allocator")
+        if DIRECT:
+            _, dictionary, ids = generated.split("\n\n", 2)
+            words = dictionary.splitlines()
+            tokens = [words[int(i) - 1] for i in ids.split() if i != "0"]
+            def has(seq):
+                return any(tokens[i:i + len(seq)] == seq for i in range(len(tokens)))
+            fixed_only = has(["FixedBufferAllocator", ".", "init"]) and not has(["ArenaAllocator", ".", "init"])
+        else:
+            fixed_only = "FixedBufferAllocator.init" in generated and "ArenaAllocator.init(kzt_backing())" not in generated
+        check(fixed_only, "a strict-only graph must not request an ambient backing allocator")
     else:
         check("runtime=none" in report,report)
         if core:
@@ -75,8 +86,11 @@ def compile_source(name, source, target, selection, cpu=None, core=None):
         # Scalar copies must not issue unaligned SIMD loads. Zig supplies
         # the required memcpy and memset helpers without a system libc.
         options.extend(["-mcpu=generic+strict_align", "-fcompiler-rt"])
-    run(ZIG, "build-obj", code, "-target", target, *options,
-        "-O", "ReleaseSmall", f"-femit-bin={obj}")
+    if DIRECT:
+        run(KZIG, "build-obj", code, *selection, *options, "-O", "ReleaseSmall", "-o", obj)
+    else:
+        run(ZIG, "build-obj", code, "-target", target, *options,
+            "-O", "ReleaseSmall", f"-femit-bin={obj}")
     return obj
 
 
@@ -113,8 +127,12 @@ def kernel(core=False):
     data = image.read_bytes()
     check(data[:4] == b"\x7fELF" and struct.unpack_from("<H", data, 18)[0] == 183, "not AArch64 ELF")
     check(struct.unpack_from("<Q", data, 24)[0] == 0x40080000, "wrong entry")
-    run(ZIG, "build-obj", OUT / "kernel.zig", "-target", "x86_64-freestanding",
-        "-fno-emit-bin", reject="kZig expects aarch64-freestanding")
+    if DIRECT:
+        run(KZIG, "build-obj", OUT / "kernel.kza", "--target=x86_64-freestanding",
+            "-o", OUT / "invalid.o", reject="kZig expects aarch64-freestanding")
+    else:
+        run(ZIG, "build-obj", OUT / "kernel.zig", "-target", "x86_64-freestanding",
+            "-fno-emit-bin", reject="kZig expects aarch64-freestanding")
     print("PASS bare ELF, missing provider and target mismatch")
     return image
 
@@ -171,14 +189,18 @@ def boot_efi(arch, esp):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--boot", action="store_true", help="also boot the images in QEMU with EDK2")
+    parser.add_argument("--direct", action="store_true", help="use .kza input for every kZig object")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--core", action="store_const", const="scalar", help="exercise SDK functions without runtime services")
     group.add_argument("--isolated", action="store_const", dest="core", const="isolated",
                        help="exercise the SDK in a fixed strict arena without managed allocation")
     options = parser.parse_args()
-    global OUT
+    global OUT, DIRECT
+    DIRECT = options.direct
     if options.core == "scalar": OUT = ROOT / "build/platform-core"
     if options.core == "isolated": OUT = ROOT / "build/platform-isolated"
+    if DIRECT:
+        OUT = OUT.with_name(OUT.name + "-direct")
     OUT.mkdir(exist_ok=True, parents=True)
     (OUT / "commands.log").write_text("")
     print("Zig", run(ZIG, "version").strip())

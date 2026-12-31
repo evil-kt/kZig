@@ -38,6 +38,7 @@ data class DiagnosticFormat(val fragments: List<String>, val values: List<Expres
 data class NewException(
     override val type: ExceptionType, val message: Expression?, val format: DiagnosticFormat? = null,
 ) : Expression
+
 data class ExceptionMessage(val throwable: Expression, val materializeAt: SourceSpan? = null) : Expression {
     override val type = OptionalType(TextType)
 }
@@ -49,3 +50,12 @@ data class Try(
     val cleanup: List<Statement>,
     override val type: KType,
 ) : Expression
+
+/** A finally that always transfers control discards the previous pending exit.
+ * The checker and emitter must agree about that boundary. */
+fun List<Statement>.terminates(): Boolean = when (val last = lastOrNull()) {
+    is Return, is Jump -> true
+    is Evaluate -> last.value.type == Scalar.NEVER
+    is Branch -> last.arms.lastOrNull()?.first == BooleanLiteral(true) && last.arms.all { it.second.terminates() }
+    else -> false
+}

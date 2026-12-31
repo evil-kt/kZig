@@ -11,7 +11,7 @@ private fun compute(n: Int): Int {
     return 42 / n
 }
 
-@CExport
+@NoThrow @NoBlock @NoShared @CExport
 fun choose(n: Int): Int {
     var cleaned = 0
     val v = try {

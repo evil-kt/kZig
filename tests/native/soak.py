@@ -17,10 +17,12 @@ def main():
     parser.add_argument("--rounds", type=int, default=64)
     parser.add_argument("--seed", type=int, default=275913)
     parser.add_argument("--stress", action="store_true")
+    parser.add_argument("--direct", action="store_true", help="use the standalone driver's completed build")
     options = parser.parse_args()
     if options.rounds < 1:
         parser.error("rounds must be positive")
-    base = ROOT / ("build/native-stress" if options.stress else "build/native")
+    suffix = ("-stress" if options.stress else "") + ("-direct" if options.direct else "")
+    base = ROOT / "build" / ("native" + suffix)
     groups = json.loads((base / "results.json").read_text())["programs"]
     cases = list(PROGRAMS)
     rng = random.Random(options.seed)
@@ -39,7 +41,7 @@ def main():
                 counters[name] += 1
         if (i + 1) % 16 == 0 or i + 1 == options.rounds:
             print("PASS", i + 1, "rounds", sum(counters.values()), "processes")
-    dest = ROOT / "build/reports/kzig" / ("soak-stress.json" if options.stress else "soak.json")
+    dest = ROOT / "build/reports/kzig" / ("soak" + suffix + ".json")
     dest.parent.mkdir(parents=True, exist_ok=True)
     data = dict(seed=options.seed, rounds=options.rounds, modes=list(groups), counts=counters,
                 stress=options.stress, elapsed_s=round(time.monotonic() - start, 2))

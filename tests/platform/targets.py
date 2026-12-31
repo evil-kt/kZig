@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Round-trip split kZig target options through the installed CLI and Zig."""
+import argparse
 import csv
 import json
 import os
@@ -38,6 +39,13 @@ def verify_object(path, arch, system):
 
 
 def main():
+    global OUT
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--direct", action="store_true", help="compile indexed trees through kzig-driver")
+    direct = parser.parse_args().direct
+    if direct:
+        OUT = ROOT / "build/targets-direct"
+    extension = ".kza" if direct else ".zig"
     harness.OUT = OUT
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "commands.log").write_text("")
@@ -47,7 +55,8 @@ def main():
         for system, lib in SYSTEMS:
             name = f"{arch}-{system}-{lib}"
             jobs.append(["tests/testData/inputs/Sample.kt", f"--targetOs={system}", f"--targetArch={arch}",
-                         f"--targetLib={lib}", "--emit-index", "--no-runtime", "-o", OUT / (name + ".zig")])
+                         f"--targetLib={lib}", "--emit-index", "--no-runtime",
+                         *(["--zig-backend=direct"] if direct else []), "-o", OUT / (name + extension)])
         if os.name == "nt" or os.getenv("KZIG_SEPARATE_JOBS") == "1":
             for job in jobs:
                 run(KZIG, "compile", *job)
@@ -62,8 +71,12 @@ def main():
             check(index["targetLib"] == lib and index["targetOS"] == system.lower(), name)
             check(index["targetArch"] == ("x86_64" if arch == "amd64" else arch), name)
             obj = OUT / (name + ".o")
-            run(ZIG, "build-obj", OUT / (name + ".zig"), "-target", target, "-O", "ReleaseSmall",
-                *([f"-mcpu={cpu}"] if cpu else []), f"-femit-bin={obj}")
+            if direct:
+                run(KZIG, "build-obj", OUT / (name + extension), f"--targetOs={system}", f"--targetArch={arch}",
+                    f"--targetLib={lib}", "-O", "ReleaseSmall", "-o", obj)
+            else:
+                run(ZIG, "build-obj", OUT / (name + extension), "-target", target, "-O", "ReleaseSmall",
+                    *([f"-mcpu={cpu}"] if cpu else []), f"-femit-bin={obj}")
             size = verify_object(obj, zig_arch, system)
             rows.append([index["targetArch"], index["targetOS"], lib, target, cpu or "", size])
             print("PASS", name, target, cpu or "", size)
@@ -74,10 +87,19 @@ def main():
         ("armv8a-linux-musl", "aarch64-linux-musl", "kZig expects armv8a"),
         ("aarch64-UEFI-none", "aarch64-windows-msvc", "kZig expects aarch64-uefi"),
     ]:
-        run(ZIG, "build-obj", OUT / (name + ".zig"), "-target", target, "-fno-emit-bin", reject=reason)
+        if direct:
+            run(KZIG, "build-obj", OUT / (name + extension), "--target", target,
+                "-o", OUT / "invalid.o", reject=reason)
+        else:
+            run(ZIG, "build-obj", OUT / (name + extension), "-target", target, "-fno-emit-bin", reject=reason)
         print("PASS rejected", name, "on", target)
-    run(ZIG, "build-obj", OUT / "aarch64-linux-none.zig", "-target", "aarch64-linux-none",
-        "-lc", "-fno-emit-bin", reject="targetLib=none cannot be compiled with -lc")
+    if direct:
+        run(KZIG, "build-obj", OUT / "aarch64-linux-none.kza", "--target", "aarch64-linux-none",
+            "-lc", "-o", OUT / "invalid.o", reject="-lc conflicts with targetLib=none")
+        check(not (OUT / "invalid.o").exists() and not list(OUT.glob("*.zig")), "unexpected driver output")
+    else:
+        run(ZIG, "build-obj", OUT / "aarch64-linux-none.zig", "-target", "aarch64-linux-none",
+            "-lc", "-fno-emit-bin", reject="targetLib=none cannot be compiled with -lc")
     print("PASS rejected targetLib=none with -lc")
     with (OUT / "matrix.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)

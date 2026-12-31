@@ -13,9 +13,9 @@ pub const kzt_Trace = struct {
     truncated: bool = false,
 };
 
-threadlocal var kzt_last_trace = kzt_Trace{};
+pub threadlocal var kzt_last_trace = kzt_Trace{};
 
-fn kzt_note(input: kzt_Throwable, comptime site: kzt_Site, comptime initial: bool) kzt_Throwable {
+pub fn kzt_note(input: kzt_Throwable, comptime site: kzt_Site, comptime initial: bool) kzt_Throwable {
     if (initial and input.trace.len != 0) return input;
     var output = input;
     const trace = &output.trace;

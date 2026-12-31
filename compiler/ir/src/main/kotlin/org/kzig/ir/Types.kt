@@ -20,6 +20,9 @@ class RecordType(
     val explicitC: Boolean,
     val atomic: AtomicKind? = null,
     val enumNames: List<String> = emptyList(),
+    val mustAuto: Boolean = false,
+    val bounds: StorageBounds = StorageBounds(),
+    val arguments: List<KType> = emptyList(),
 ) : KType {
     val enumeration: Boolean get() = enumNames.isNotEmpty()
     val fields = mutableListOf<Field>()
@@ -34,7 +37,11 @@ class RecordType(
 class Field(
     val name: String, val type: KType, val mutable: Boolean, val source: SourceSpan,
     val primary: Boolean = true,
-)
+    val inlineDepth: Int? = null,
+    private val expandedPath: List<Field>? = null,
+) {
+    val path: List<Field> get() = expandedPath ?: listOf(this)
+}
 
 data class Layout(
     val size: Int,
@@ -43,15 +50,44 @@ data class Layout(
     val offsets: Map<Field, Int>,
     /** Byte offsets of strong slots including those held inside inline records. */
     val scan: List<Int>,
+) {
+    val paths = physical.associateBy { it.path }
+    val flattened = physical.any { it.path.size > 1 }
+}
+
+/** Record layout describes user data. Only an identity object has this
+ * enclosing allocation. The GC can round it up further to a size class. */
+data class ObjectLayout(
+    val typeId: Int, val headerSize: Int, val payloadOffset: Int,
+    val size: Int, val alignment: Int, val scan: List<Int>, val monitorOffset: Int?,
 )
+
+fun Program.objectLayout(record: RecordType): ObjectLayout {
+    require(record.identity)
+    val data = record.layout
+    val header = if (record in headerlessTypes) 0 else 4
+    // Even headerless stack locals need two free address bits.
+    val alignment = maxOf(4, data.alignment)
+    val start = if (header == 0) 0 else alignment
+    val end = Math.addExact(start, data.size)
+    val monitor = if (record in monitorTypes) end else null
+    val bytes = if (monitor == null) end else Math.addExact(end, 1)
+    val size = Math.addExact(bytes, alignment - 1) and -alignment
+    return ObjectLayout(typeIds.getValue(record), header, start, size, alignment,
+        data.scan.map { it + start }, monitor)
+}
 
 fun Program.describeLayouts(): String = records.joinToString("\n") { record ->
     val layout = record.layout
     val semantics = if (record.enumeration) "enum" else if (record.identity) "identity" else "value"
     val mode = record.cReason?.let { "C ($it)" } ?: "adaptive"
-    val fields = record.fields.joinToString { "${it.name}@${layout.offsets.getValue(it)}" }
+    val fields = layout.physical.sortedBy { record.fields.indexOf(it.path.first()) }
+        .joinToString { "${it.name}@${layout.offsets.getValue(it)}" }
+    val instance = if (!record.identity) "" else with(objectLayout(record)) {
+        " typeId=$typeId header=$headerSize payloadOffset=$payloadOffset objectSize=$size objectAlign=$alignment objectScan=$scan"
+    }
     "${record.qualifiedName} $semantics $mode size=${layout.size} align=${layout.alignment} " +
-        "fields=[$fields] scan=${layout.scan}"
+        "fields=[$fields] scan=${layout.scan}$instance"
 }
 
 enum class SequenceKind { ARRAY, ARRAY_LIST, LIST, MUTABLE_LIST }
@@ -70,6 +106,9 @@ data class SpecializationStats(
     val erasedInstances: Int,
     val boxSites: Int,
     val virtualCalls: Int,
+    val logicalFunctions: Int = 0,
+    val emittedFunctions: Int = 0,
+    val reusedFunctions: Int = 0,
 )
 
 enum class RefKind(val fq: String) {

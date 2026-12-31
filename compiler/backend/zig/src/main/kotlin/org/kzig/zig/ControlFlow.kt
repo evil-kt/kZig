@@ -1,164 +1,145 @@
 package org.kzig.zig
 
-import org.kzig.ir.*
 import org.kzig.core.SourceSpan
-import org.kzig.ir.Function
+import org.kzig.ir.*
+import org.kzig.zig.ZigNode.*
 
-/** A Zig block statement has no trailing semicolon. Parenthesize it when
- * used as a terminal expression. Return and break keep statement syntax. */
-internal fun terminalStatement(value: Expression, code: String): String =
-    if (value is Raise || value is Exit) "$code;" else "($code);"
-
-internal fun List<Statement>.terminates(): Boolean = when (val last = lastOrNull()) {
-    is Return, is Jump -> true
-    is Evaluate -> last.value.type == Scalar.NEVER
-    is Branch -> last.arms.lastOrNull()?.first == BooleanLiteral(true) && last.arms.all { it.second.terminates() }
-    else -> false
-}
-
-/** Capture an exit crossing a try boundary, then redispatch it after finally.
- * Zig defer handles resource cleanup in both the normal and captured paths. */
-internal class ControlFlow(
-    private val program: Program,
-    private val fn: Function,
-    private val temp: () -> String,
-    private val expression: (Expression) -> String,
-    private val statements: (List<Statement>) -> String,
-    private val protectPending: (String, KType, KType) -> List<String>,
-    private val protect: (String, KType?) -> String,
-) {
+/** Keep all non-local exits on the same path through finally and GC protection. */
+internal class ControlFlow(private val body: AstBody, private val fn: PhysicalFunction) {
+    private val program get() = body.program
     val throwing = fn.symbol in program.throwing
     private var current = fn.location
+    private data class Handler(val label: String, val loopDepth: Int)
+    private data class InlineTarget(val label: String, val handler: Handler?)
+    private var handler: Handler? = null
+    private val active = linkedMapOf<Int, InlineTarget>()
+    private var depth = 0
 
-    fun site(at: SourceSpan?, emit: () -> String): String {
+    fun <T> site(at: SourceSpan?, emit: () -> T): T {
         val prior = current
         if (at != null) current = at
         return try { emit() } finally { current = prior }
     }
 
-    fun note(value: String, site: SourceSpan?, initial: Boolean): String {
+    fun note(value: Z, site: SourceSpan?, initial: Boolean): Z {
         if (!program.traces) return value
         val at = site ?: current
-        val source = quoted(at.path.replace('\\', '/'))
-        val data = ".{ .function = ${quoted(fn.sourceName)}, .file = $source, .line = ${at.start.line}, .column = ${at.start.column} }"
-        return "kzt_note($value, $data, $initial)"
-    }
-    private data class Handler(val label: String, val loopDepth: Int)
-    private var handler: Handler? = null
-    private var depth = 0
-    private val result = if (fn.result == Scalar.NEVER) "void" else type(fn.result)
-
-    fun returns(value: String): String = when {
-        handler != null -> "break :${handler!!.label} .{ .returned = $value }"
-        throwing -> "return .{ .value = $value }"
-        value == "{}" -> "return"
-        else -> "return $value"
+        val location = fields("function" to string(fn.sourceName), "file" to string(at.path.replace('\\','/')),
+            "line" to num(at.start.line), "column" to num(at.start.column))
+        return invoke("kzt_note", value, location, bool(initial))
     }
 
-    fun fail(value: String): String = if (handler != null) "break :${handler!!.label} .{ .failure = $value }"
-        else "return .{ .failure = $value }"
-
-    fun fault(kind: ExceptionType): String = fail(note("kzt_error(${kind.code}, null)", null, true))
-
-    fun allocate(value: String) = "($value catch ${fault(ThrowableTypes.memory)})"
-
-    fun call(value: String, neverReturns: Boolean = false, site: SourceSpan? = null): String {
-        val ok = temp()
-        val err = temp()
-        val success = if (neverReturns) "unreachable" else "|$ok| $ok"
-        return "switch ($value) { .value => $success, .failure => |$err| ${fail(note(err, site, false))} }"
+    fun returns(value: Z): Z = when {
+        handler != null -> leave(handler!!.label, result("returned", value))
+        throwing -> ret(result("value", value))
+        value == UnitLiteral -> ret()
+        else -> ret(value)
     }
 
-    fun loop(body: List<Statement>): String {
+    fun fail(value: Z): Z {
+        val pending = result("failure", value)
+        return handler?.let { leave(it.label, pending) } ?: ret(pending)
+    }
+
+    fun fault(kind: ExceptionType) = fail(note(invoke("kzt_error", num(kind.code), id("null")), null, true))
+    fun allocate(value: Z) = value.catching(fault(ThrowableTypes.memory)).group()
+
+    fun call(value: Z, neverReturns: Boolean = false, site: SourceSpan? = null): Z {
+        val ok = body.temp()
+        val failure = body.temp()
+        val success = if (neverReturns) Case("value", null, id("unreachable")) else Case("value", ok, id(ok))
+        return Switch(value, listOf(success, Case("failure", failure, fail(note(id(failure), site, false)))))
+    }
+
+    fun <T> inLoop(emit: () -> T): T {
         depth++
-        return try { statements(body) } finally { depth-- }
+        return try { emit() } finally { depth-- }
     }
 
-    private data class InlineTarget(val label: String, val handler: Handler?)
-    private val active = linkedMapOf<Int, InlineTarget>()
-
-    fun inlineBlock(id: Int?, label: String, render: () -> String): String {
+    fun inlineBlock(id: Int?, label: String, render: () -> List<Z>): List<Z> {
         if (id == null) return render()
         active[id] = InlineTarget(label, handler)
         return try { render() } finally { active.remove(id) }
     }
 
-    fun jump(action: Jump): String {
+    fun jump(action: Jump): Z {
         if (action is Jump.Inline) {
             val target = active.getValue(action.id)
-            if (handler == target.handler) return "break :${target.label}"
-            return "break :${requireNotNull(handler).label} .{ .inline_jump = ${action.id} }"
+            if (handler == target.handler) return leave(target.label)
+            return leave(requireNotNull(handler).label, result("inline_jump", num(action.id)))
         }
-        if (depth == 0) return "unreachable"
+        if (depth == 0) return id("unreachable")
         val block = handler
-        val keyword = if (action == Jump.BREAK) "break" else "continue"
-        if (block == null || block.loopDepth != depth) return keyword
-        return "break :${block.label} ." + if (action == Jump.BREAK) "breaking" else "continuing"
+        if (block == null || block.loopDepth != depth)
+            return ZExit(if (action == Jump.BREAK) "break" else "continue")
+        return leave(block.label, tag(if (action == Jump.BREAK) "breaking" else "continuing"))
     }
 
-    private fun capture(label: String, body: Expression): String {
+    private fun capture(label: String, expr: Expression): Z {
         val previous = handler
         handler = Handler(label, depth)
         return try {
-            val value = expression(body)
-            if (body.type == Scalar.NEVER) {
-                // A block expression ending with throw/return never produces a normal value.
-                terminalStatement(body, value)
-            } else "break :$label .{ .value = $value };"
+            val value = body.expression(expr)
+            if (expr.type == Scalar.NEVER) terminal(expr, value) else leave(label, result("value", value))
         } finally {
             handler = previous
         }
     }
 
-    fun matches(code: String, target: ExceptionType): String =
-        program.exceptions.filter { it.extends(target) }.joinToString(" or ", "(", ")") { "$code == ${it.code}" }
+    fun matches(code: Z, target: ExceptionType) =
+        program.exceptions.filter { it.extends(target) }.map { code.eq(num(it.code)) }.joined("or", false).group()
 
-    fun attempt(e: Try): String {
-        val label = temp()
-        val first = temp()
-        val field = if (e.type == Scalar.NEVER) "void" else type(e.type)
-        val flow = "kzt_Flow($field, $result)"
-        val inner = temp()
-        val lines = mutableListOf("const $first: $flow = $inner: {\n${capture(inner, e.body).prependIndent("    ")}\n};")
+    fun attempt(e: Try): Z {
+        val label = body.temp()
+        val first = body.temp()
+        fun payload(t: KType) = if (t == Scalar.NEVER) id("void") else ty(t)
+        val flow = invoke("kzt_Flow", payload(e.type), payload(fn.result))
+        val inner = body.temp()
+        val lines = mutableListOf<Z>(letZ(first, ZBlock(listOf(capture(inner, e.body)), inner), flow))
         val selected = if (e.handlers.isEmpty()) first else {
-            val output = temp()
-            val handle = temp()
-            lines += "const $output: $flow = $handle: {"
-            for (arm in e.handlers) {
-                lines += "    if ($first == .failure and ${matches("$first.failure.code", arm.type)}) {"
-                if (arm.slot.read) {
-                    val binding = name(arm.slot.name)
-                    lines += ("const $binding = $first.failure;" + protect(binding, arm.type)).prependIndent("        ")
+            val output = body.temp()
+            val handle = body.temp()
+            val arms = buildList<Z> {
+                val failure = id(first).dot("failure")
+                for (arm in e.handlers) {
+                    val test = id(first).eq(tag("failure")).op("and", matches(failure.dot("code"), arm.type))
+                    add(ZIf(test, ZBlock(buildList {
+                        if (arm.slot.read) {
+                            val binding = name(arm.slot.name)
+                            add(letZ(binding, failure))
+                            addAll(body.protect(binding, arm.type))
+                        }
+                        add(capture(handle, arm.body))
+                    })))
                 }
-                lines += capture(handle, arm.body).prependIndent("        ")
-                lines += "    }"
+                add(leave(handle, id(first)))
             }
-            lines += "    break :$handle $first;"
-            lines += "};"
+            lines += letZ(output, ZBlock(arms, handle), flow)
             output
         }
-        if (e.cleanup.isNotEmpty()) lines += protectPending(selected, e.type, fn.result)
+        if (e.cleanup.isNotEmpty()) lines += body.protectPending(selected, e.type, fn.result)
         val unconditional = e.cleanup.terminates()
-        if (unconditional) lines += "_ = @as($flow, $selected);"
-        if (e.cleanup.isNotEmpty()) lines += statements(e.cleanup)
+        if (unconditional) lines += id("_").assign(cast(flow, id(selected)))
+        lines += body.statements(e.cleanup)
         if (!unconditional) {
-            val payload = temp()
-            lines += "break :$label switch ($selected) {"
-            lines += if (e.type == Scalar.NEVER) "    .value => unreachable," else "    .value => |$payload| $payload,"
-            lines += "    .failure => |$payload| ${fail(payload)},"
-            lines += "    .returned => |$payload| ${returns(payload)},"
-            lines += "    .breaking => ${jump(Jump.BREAK)},"
-            lines += "    .continuing => ${jump(Jump.CONTINUE)},"
-            if (active.isEmpty()) lines += "    .inline_jump => unreachable,"
-            else {
-                lines += "    .inline_jump => |$payload| switch ($payload) {"
-                for (id in active.keys) lines += "        $id => ${jump(Jump.Inline(id))},"
-                lines += "        else => unreachable,"
-                lines += "    },"
+            val p = body.temp()
+            val arms = buildList {
+                add(if (e.type == Scalar.NEVER) Case("value", null, id("unreachable")) else Case("value", p, id(p)))
+                add(Case("failure", p, fail(id(p))))
+                add(Case("returned", p, returns(id(p))))
+                add(Case("breaking", null, jump(Jump.BREAK)))
+                add(Case("continuing", null, jump(Jump.CONTINUE)))
+                if (active.isEmpty()) add(Case("inline_jump", null, id("unreachable")))
+                else {
+                    val routes = active.keys.map { arm(num(it), jump(Jump.Inline(it))) } + arm(null, id("unreachable"))
+                    add(Case("inline_jump", p, Switch(id(p), routes, true)))
+                }
             }
-            lines += "};"
+            lines += leave(label, Switch(id(selected), arms, true))
         }
-        val prefix = if (unconditional) "" else "$label: "
-        return "$prefix{\n${lines.joinToString("\n").prependIndent("    ")}\n}"
+        return ZBlock(lines, label.takeUnless { unconditional })
     }
 }
+
+internal fun terminal(expr: Expression, node: Z): Z =
+    if (expr is Raise || expr is org.kzig.ir.Exit) node else node.group()

@@ -2,67 +2,57 @@ package org.kzig.zig
 
 import org.kzig.ir.*
 
-/** Only programs that print through an erased boundary need a dispatcher.
- * Follow actual dynamic types and the primary fields used by data methods. */
-internal fun Program.displayHelpers(): List<String> = buildList {
-    addAll(runtime("stdlib/display").lines())
+internal fun Program.displayHelpers(): List<Z> = buildList {
     val pending = linkedSetOf<RecordType>()
-    fun literal(text: String) = "&[_]u16{ ${text.map { it.code }.joinToString()} }"
-    fun show(t: KType, raw: String, indent: String) {
-        val statement = when (t) {
-            TextType -> "out.units(($raw).slice())"
-            Scalar.USHORT -> "out.scalar(@as(u32, $raw))"
-            is Scalar -> "out.scalar($raw)"
-            is DynamicType -> "kzt_display_dynamic(out, $raw, depth + 1)"
+    val out = id("out")
+    val item = id("item")
+    val depth = id("depth")
+    val next = depth.op("+", num(1))
+    fun show(t: KType, raw: Z): Z {
+        val action = when (t) {
+            TextType -> out.call("units", raw.group().call("slice"))
+            Scalar.USHORT -> out.call("scalar", cast("u32", raw))
+            is Scalar -> out.call("scalar", raw)
+            is DynamicType -> invoke("kzt_display_dynamic", out, raw, next)
             is RecordType if t.data || t.enumeration -> {
                 pending += t
-                "${name("kzt_display_${t.name}")}(out, $raw, depth + 1)"
+                invoke(name("kzt_display_${t.name}"), out, raw, next)
             }
-            is OptionalType -> {
-                add("${indent}if (($raw).has) {")
-                show(t.payload, "($raw).payload", "$indent    ")
-                add("$indent} else try out.ascii(\"null\");")
-                return
-            }
-            else -> "kzt_unsupported_display($raw)"
+            is OptionalType -> return ZIf(raw.group().dot("has"), block(show(t.payload, raw.group().dot("payload"))),
+                out.call("ascii", string("null")).tried())
+            else -> invoke("kzt_unsupported_display", raw)
         }
-        add("${indent}try $statement;")
+        return action.tried()
     }
-    add("fn kzt_unsupported_display(_: anytype) anyerror!void { return error.UnsupportedDisplay; }")
-    add("fn kzt_display_dynamic(out: *kzt_Display, item: kzt_Dyn, depth: u8) anyerror!void {")
-    add("    if (depth >= 32) return error.RecursiveDisplay;")
-    add("    switch (item.tag) {")
-    add("        0 => try out.ascii(\"null\"),")
-    for (t in dynamicTypes) {
-        add("        ${tag(t)} => {")
-        show(t, unpack(t, "item"), "            ")
-        add("        },")
+    val type = id("anyerror").op("!", id("void"))
+    fun params(t: Z) = listOf("out" to ZPtr(id("kzt_Display")), "item" to t, "depth" to id("u8"))
+    val guard = ZIf(depth.op(">=", num(32)), ret(err("RecursiveDisplay")))
+    val unsupported = arm(null, ret(err("UnsupportedDisplay")))
+    val arms = buildList {
+        add(arm(num(0), out.call("ascii", string("null")).tried()))
+        for (t in dynamicTypes) add(arm(num(tag(t)), block(show(t, unpack(t, item)))))
+        add(unsupported)
     }
-    add("        else => return error.UnsupportedDisplay,")
-    add("    }")
-    add("}")
+    add(ZFn("", "kzt_display_dynamic", params(id("kzt_Dyn")), type,
+        block(guard, ZSwitch(item.call("typeId"), arms, true)), public = true))
     var index = 0
     while (index < pending.size) {
         val record = pending.elementAt(index++)
-        val function = name("kzt_display_${record.name}")
-        add("fn $function(out: *kzt_Display, item: ${type(record)}, depth: u8) anyerror!void {")
-        add("    if (depth >= 32) return error.RecursiveDisplay;")
-        if (record.enumeration) {
-            add("    switch (item.ordinal) {")
-            record.enumNames.forEachIndexed { i, label -> add("        $i => try out.units(${literal(label)}),") }
-            add("        else => return error.UnsupportedDisplay,")
-            add("    }")
-        } else {
-            if (record.identity) add("    if (item.bits == 0) return out.ascii(\"null\");")
-            val simple = record.qualifiedName.substringBefore('<').substringAfterLast('.')
-            add("    try out.units(${literal("$simple(")});")
-            record.dataFields.forEachIndexed { i, field ->
-                val prefix = if (i == 0) "" else ", "
-                add("    try out.units(${literal("$prefix${field.name}=")});")
-                show(field.type, fieldAccess(record, "item", field), "    ")
+        fun units(text: String) = out.call("units", utf16(text)).tried()
+        add(ZFn("", name("kzt_display_${record.name}"), params(ty(record)), type, ZBlock(buildList {
+            add(guard)
+            if (record.enumeration) {
+                val labels = record.enumNames.mapIndexed { i, label -> arm(num(i), units(label)) }
+                add(ZSwitch(item.dot("ordinal"), labels + unsupported, true))
+            } else {
+                if (record.identity) add(ZIf(item.dot("bits").eq(num(0)), ret(out.call("ascii", string("null")))))
+                add(units(record.qualifiedName.substringBefore('<').substringAfterLast('.') + "("))
+                record.dataFields.forEachIndexed { i, field ->
+                    add(units((if (i == 0) "" else ", ") + field.name + "="))
+                    add(show(field.type, fieldAccess(record, item, field)))
+                }
+                add(out.call("ascii", string(")")).tried())
             }
-            add("    try out.ascii(\")\");")
-        }
-        add("}")
+        })))
     }
 }

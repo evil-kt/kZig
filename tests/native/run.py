@@ -12,7 +12,12 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 STRESS = os.environ.get("KZIG_GC_STRESS") == "1"
-BUILD = ROOT / ("build/native-stress" if STRESS else "build/native")
+DIRECT = "--zig-direct" in sys.argv
+AST = "--zig-ast" in sys.argv
+if DIRECT and AST:
+    raise SystemExit("select one backend at a time")
+backend_suffix = "-ast" if AST else "-direct" if DIRECT else ""
+BUILD = ROOT / "build" / ("native" + ("-stress" if STRESS else "") + backend_suffix)
 DATA = ROOT / "tests/testData/inputs"
 KZIG = os.environ.get("KZIG", ROOT / "tools/cli/build/install/kzig/bin/kzig")
 CC = os.environ.get("CC", "cc")
@@ -20,7 +25,7 @@ ZIG = os.environ.get("ZIG", "zig")
 DARWIN = sys.platform == "darwin"
 MODES = ("Debug", "ReleaseFast")
 STANDARD_CASES = (
-    "Records", "Collections", "Generics", "Variance", "Mutating", "Refs", "Locations", "NullableRoots",
+    "Records", "Flat", "Collections", "Generics", "Sharing", "ObjectModel", "Variance", "Mutating", "Refs", "Locations", "NullableRoots",
     "Arenas", "Snapshot", "ScopeTargets", "Exceptions", "Failures", "Strings", "Local", "Scalars", "Symbols", "Lexical",
     "Pipeline", "Defaults", "Initializer", "Shared", "SharedValues", "HandleViews", "Weak", "Atomics", "Monitors", "Manual", "Pointers", "Buffers",
 )
@@ -66,9 +71,36 @@ def compile_jobs(jobs):
         run(KZIG, "compile", *parts, timeout=240)
 
 
+def build_program(command, name, mode, path, *, pic=False, target=None, link=None):
+    flags = ["-O", mode] + (["-fPIC"] if pic else [])
+    if DIRECT:
+        if target:
+            flags.extend(["--target", target])
+        if link:
+            flags.extend(["--link", link, "-lc"])
+        run(KZIG, command, BUILD / (name + ".kza"), *flags, "-o", path, timeout=180)
+    else:
+        if command == "build-lib":
+            flags.append("-static")
+        if target:
+            flags.extend(["-target", target])
+        if link:
+            flags.extend([link, "-lc"])
+        run(ZIG, command, BUILD / (name + ".zig"), *flags, f"-femit-bin={path}")
+
+
+def observer(name, declarations):
+    if DIRECT:
+        from direct_tree import append_observer
+        append_observer(BUILD / (name + ".kza"))
+    else:
+        with (BUILD / (name + ".zig")).open("a") as output:
+            output.write(declarations)
+
+
 def obj(name, out, mode):
     path = out / (name + ".o")
-    run(ZIG, "build-obj", BUILD / (name + ".zig"), "-fPIC", "-O", mode, f"-femit-bin={path}")
+    build_program("build-obj", name, mode, path, pic=True)
     return path
 
 
@@ -107,7 +139,7 @@ def abi(out, mode):
     (out / "missing-symbol.txt").write_text(f"{origin.group(1)}: unresolved c_twice\n{missing}")
     link_run(out, "object", caller, sample, provider)
     static = out / "libsample.a"
-    run(ZIG, "build-lib", BUILD / "sample.zig", "-static", "-O", mode, f"-femit-bin={static}")
+    build_program("build-lib", "sample", mode, static)
     link_run(out, "static", caller, static, provider)
     shared = out / ("libsample.dylib" if DARWIN else "libsample.so")
     run(CC, "-dynamiclib" if DARWIN else "-shared", sample, provider, "-o", shared)
@@ -122,12 +154,7 @@ def flow(out, mode):
     link_run(out, "flow", caller, obj("flow", out, mode), obj("modules", out, mode))
 
 
-def main():
-    BUILD.mkdir(exist_ok=True, parents=True)
-    (BUILD / "commands.log").write_text("")
-    zig = run(ZIG, "version").strip()
-    target = run(CC, "-dumpmachine").strip()
-    print(f"Zig {zig} / {target} / {platform.system()} {platform.release()}")
+def program_jobs():
     jobs = []
 
     def generate(name, *args):
@@ -154,20 +181,39 @@ def main():
     generate("blocking", DATA / "Blocking.kt")
     generate("args", "examples/args")
     generate("argc", DATA / "ArgCount.kt", "--no-gc", "--single-threaded")
-    compile_jobs(jobs)
-    with (BUILD / "monitors.zig").open("a") as output:
-        output.write("pub extern fn kzig_monitor_event(event: u32) void;\n")
-    with (BUILD / "workers.zig").open("a") as output:
-        output.write("pub extern fn kzig_fail_worker_start(i: usize) bool;\n")
-    with (BUILD / "blocking.zig").open("a") as output:
-        output.write("pub extern fn kzig_input_event() void;\n")
+    return jobs
+
+
+def main():
+    BUILD.mkdir(exist_ok=True, parents=True)
+    (BUILD / "commands.log").write_text("")
+    zig = run(ZIG, "version").strip()
+    host = run(CC, "-dumpmachine").strip()
+    print(f"Zig {zig} / {host} / {platform.system()} {platform.release()}")
+    jobs = program_jobs()
+    if AST or DIRECT:
+        from zig_tree import check_trees, extra_jobs
+        jobs.extend(extra_jobs(ROOT, BUILD))
+        if DIRECT:
+            from direct_tree import compile_trees
+            compile_trees(jobs, compile_jobs)
+        else:
+            check_trees(ROOT, BUILD, ZIG, jobs, compile_jobs)
+        for name, target in (("uefi", "x86_64-uefi"), ("bare", "aarch64-freestanding")):
+            build_program("build-obj", name, "ReleaseSmall", BUILD / (name + ".o"), target=target)
+            print("PASS", target)
+    else:
+        compile_jobs(jobs)
+    observer("monitors", "pub extern fn kzig_monitor_event(event: u32) void;\n")
+    observer("workers", "pub extern fn kzig_fail_worker_start(i: usize) bool;\n")
+    observer("blocking", "pub extern fn kzig_input_event() void;\n")
     for observed in ["arenas", "snapshot", "exceptions", "manual", "scoped", "contexts"]:
-        with (BUILD / (observed + ".zig")).open("a") as output:
-            output.write("pub extern fn kzig_trace(event: u32) void;\n")
-            if observed in ("arenas", "snapshot", "contexts"):
-                output.write("pub extern fn kzig_gc_event(event: u32) void;\n")
-            elif observed == "manual":
-                output.write((HERE / "manual_observer.zig").read_text())
+        declarations = "pub extern fn kzig_trace(event: u32) void;\n"
+        if observed in ("arenas", "snapshot", "contexts"):
+            declarations += "pub extern fn kzig_gc_event(event: u32) void;\n"
+        elif observed == "manual":
+            declarations += (HERE / "manual_observer.zig").read_text()
+        observer(observed, declarations)
     runtime_tests = {}
     for suite in ("task", "memory/ref", "gc/heap", "gc/graph", "gc/shared", "gc/weak"):
         output = run(ZIG, "test", "runtime/" + suite + "_test.zig")
@@ -179,6 +225,10 @@ def main():
         out.mkdir(exist_ok=True)
         abi(out, mode)
         flow(out, mode)
+        if AST or DIRECT:
+            caller = out / "partial-caller.o"
+            cc("-c", ROOT / "tests/bench/partial.c", "-o", caller)
+            link_run(out, "partial", caller, obj("partial", out, mode))
         for name in STANDARD_CASES:
             case(out, mode, name.lower())
         case(out, mode, "manualpaths")
@@ -187,16 +237,16 @@ def main():
         link_run(out, "tasks", out / "tasks-caller.o", obj("tasks", out, mode))
         case(out, mode, "contexts")
         case(out, mode, "scoped")
-        run(ZIG, "build-exe", BUILD / "hello.zig", "-O", mode, f"-femit-bin={out / 'hello'}")
+        build_program("build-exe", "hello", mode, out / "hello")
         check_text = run(out / "hello")
         require(check_text == "Hello, kZig!\n20 + 22 = 42\n你好，世界 🌏\n", repr(check_text))
         passed(mode, "hello")
         case(out, mode, "workers")
-        run(ZIG, "build-exe", BUILD / "worker-app.zig", "-O", mode, f"-femit-bin={out / 'worker-app'}")
+        build_program("build-exe", "worker-app", mode, out / "worker-app")
         require(run(out / "worker-app", timeout=15) == "9\n10\n11\n12\nsum = 42\n", "worker ordering")
         passed(mode, "worker-app")
         case(out, mode, "trace")
-        run(ZIG, "build-exe", BUILD / "trace-main.zig", "-O", mode, f"-femit-bin={out / 'trace-main'}")
+        build_program("build-exe", "trace-main", mode, out / "trace-main")
         trace = run(out / "trace-main", expected=1).splitlines()
         require(trace == [
             "uncaught kZig exception 5 (IllegalStateException) — failure #9",
@@ -206,7 +256,7 @@ def main():
             "    at trace.main (Main.kt:3:5)",
         ], "unexpected trace " + repr(trace))
         passed(mode, "trace-main")
-        run(ZIG, "build-exe", BUILD / "showcase.zig", "-O", mode, f"-femit-bin={out / 'showcase'}")
+        build_program("build-exe", "showcase", mode, out / "showcase")
         for values, start, end in (([], 40, 42), ([-10, 52], -10, 42), ([2147483647, 1], 2147483647, -2147483648)):
             answer = run(out / "showcase", *values, timeout=15)
             require(answer.splitlines() == [
@@ -216,7 +266,7 @@ def main():
             ], "unexpected arena result: " + answer)
         passed(mode, "showcase")
         for name in ("args", "argc", "lines"):
-            run(ZIG, "build-exe", BUILD / (name + ".zig"), "-O", mode, f"-femit-bin={out / name}")
+            build_program("build-exe", name, mode, out / name)
         require(run(out / "args") == "count=0\n", "argv[0] must be excluded")
         args = ["ice cream", "kZig 🌍", "", "程序", 'a"b', "回归"] * 7
         expected = [f"count={len(args)}"] + [
@@ -238,13 +288,14 @@ def main():
         require("exception 5" in run(out / "lines", stdin=b"\xff\n", expected=1), "invalid input")
         passed(mode, "lines")
         cc("-c", HERE / "blocking.c", "-o", out / "blocking-caller.o")
-        run(ZIG, "build-exe", BUILD / "blocking.zig", out / "blocking-caller.o", "-lc",
-            "-O", mode, f"-femit-bin={out / 'blocking'}")
+        build_program("build-exe", "blocking", mode, out / "blocking", link=out / "blocking-caller.o")
         require(run(out / "blocking", timeout=15) == "KZIG_INPUT_OK 42\n", "GC while parked in host I/O")
         passed(mode, "blocking")
         (out / "generics-size.txt").write_text(run("size", out / "generics.o"))
     require(RESULTS["Debug"] == RESULTS["ReleaseFast"], "different native coverage across build modes")
-    report = dict(zig=zig, host=target, stress=STRESS, programs=RESULTS, runtime_tests=runtime_tests)
+    if DIRECT:
+        require(not list(BUILD.rglob("*.zig")) and not list(BUILD.rglob("*.kzast")), "source artifact in direct output")
+    report = dict(zig=zig, host=host, stress=STRESS, programs=RESULTS, runtime_tests=runtime_tests)
     (BUILD / "results.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"Evidence: {BUILD}")
 

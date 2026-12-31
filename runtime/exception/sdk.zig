@@ -52,13 +52,13 @@ pub const kzt_SdkDetail = struct {
     }
 };
 
-fn kzt_sdk_error(code: u32, comptime parts: []const []const u16, values: anytype) kzt_Throwable {
+pub fn kzt_sdk_error(code: u32, comptime parts: []const []const u16, values: anytype) kzt_Throwable {
     var failure = kzt_error(code, null);
     failure.detail = kzt_SdkDetail.create(parts, values);
     return failure;
 }
 
-fn kzt_sdk_message(failure: kzt_Throwable, allocator: kzt_std.mem.Allocator) !?kzt_Text {
+pub fn kzt_sdk_message(failure: kzt_Throwable, allocator: kzt_std.mem.Allocator) !?kzt_Text {
     if (failure.detail) |detail| return try detail.render(detail.words, allocator);
     return failure.message;
 }

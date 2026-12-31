@@ -1,39 +1,55 @@
-// Keep the same two-word ABI for erased values. A tagged object reference
-// keeps its original bits. Boxed values can have byte alignment in an arena,
-// so their domain is recorded separately in the padding after the type id.
+// Any and interface slots are exactly one reference. Values without an
+// identity get one typed box. Its header guarantees four-byte alignment
+// even for Byte/Boolean and keeps GC marking anchored to the allocation.
 const kzt_dynamic_module = @This();
-const kzt_Dyn = extern struct {
-    ptr: ?*anyopaque,
-    tag: u32,
-    shared: bool,
+pub fn kzt_Box(comptime T: type) type {
+    const Box = struct {
+        head: kzt_Header align(@max(4, @alignOf(T))),
+        data: T,
+    };
+    if (@offsetOf(Box, "head") != 0) @compileError("invalid kZig box prefix");
+    return Box;
+}
+
+pub const kzt_Dyn = extern struct {
+    ref: kzt_Ref,
 
     pub const kzt_erased = true;
-    pub const none: kzt_Dyn = .{ .ptr = null, .tag = 0, .shared = false };
+    pub const none: kzt_Dyn = .{ .ref = .none };
 
-    fn reference(value: anytype, tag: u32) kzt_Dyn {
-        if (value.bits == 0) return .none;
-        const result = kzt_Dyn{
-            .ptr = @ptrFromInt(value.bits),
-            .tag = tag,
-            .shared = value.domain() == .shared,
-        };
-        result.kztTransfer();
-        return result;
+    pub fn reference(value: kzt_Ref) kzt_Dyn {
+        // Widening an already live object copies its handle. Reads from
+        // fields and collections perform their own transfer barrier.
+        return .{ .ref = value };
     }
 
-    fn boxed(pointer: anytype, allocator: anytype, tag: u32) kzt_Dyn {
-        var shared = false;
-        if (comptime @hasDecl(kzt_dynamic_module, "kzt_GC")) {
-            if (kzt_dynamic_module.kzt_GC.Heap.fromAllocator(allocator)) |heap| shared = heap.shared;
-        }
-        const result = kzt_Dyn{ .ptr = @ptrCast(pointer), .tag = tag, .shared = shared };
-        result.kztTransfer();
-        return result;
+    pub fn boxed(comptime T: type, allocator: kzt_std.mem.Allocator, value: T, comptime id: u32) !kzt_Dyn {
+        const box = try kzt_new(kzt_Box(T), allocator, .{ .head = .{ .type_id = id }, .data = value });
+        return .{ .ref = kzt_object_handle(box, allocator) };
+    }
+
+    pub fn typeId(self: kzt_Dyn) u32 {
+        if (self.ref.bits == 0) return 0;
+        return self.ref.ptr(kzt_Header).type_id;
     }
 
     pub fn kztTransfer(self: kzt_Dyn) void {
         if (comptime @hasDecl(kzt_dynamic_module, "kzt_touch")) {
-            if (self.shared) kzt_dynamic_module.kzt_touch(@intFromPtr(self.ptr) & ~@as(usize, 3));
+            if (self.ref.domain() == .shared) kzt_dynamic_module.kzt_touch(self.ref.owner());
         }
     }
+
+    pub fn kztVisit(self: *const kzt_Dyn, tracer: anytype) void {
+        self.ref.kztVisit(tracer);
+    }
 };
+
+comptime {
+    if (@sizeOf(kzt_Dyn) != @sizeOf(usize) or @alignOf(kzt_Dyn) != @alignOf(usize))
+        @compileError("kZig dynamic references must fit in one word");
+}
+
+pub fn kzt_cast(comptime T: type, value: kzt_Dyn, comptime tag: u32) T {
+    if (value.typeId() != tag) @trap();
+    return &value.ref.ptr(kzt_Box(@typeInfo(T).pointer.child)).data;
+}

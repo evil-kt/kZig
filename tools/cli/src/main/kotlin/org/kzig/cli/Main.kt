@@ -11,7 +11,14 @@ import kotlin.io.path.*
 import kotlin.system.exitProcess
 
 private const val HELP = """Usage: kzig compile <file.kt|folder>... [-o file.zig|folder] [--dump-fir] [--dump-ir]
+       kzig build-obj|build-lib|build-exe|emit-bc <file.kt|folder|file.kza>... -o FILE [-O MODE]
+       kzig precompile-runtime <file.kza>  Populate the selected Runtime ZIR cache without compiling the application.
        kzig stdlib [source-root] [-o core.klib] [--dump-sdk]
+  Native commands use kzig-driver and Zig 0.17.1. Run the bundled share/kzig/ast/prepare.py first.
+  -O MODE       Debug (default), ReleaseSafe, ReleaseFast or ReleaseSmall.
+  -fPIC, -lc    Position-independent code, link libc. --link FILE adds an object or library.
+  --runtime-stats  Report Runtime composition and Zig cache reads during native builds.
+  -mcpu=CPU     Select a compatible Zig CPU. -fcompiler-rt adds compiler support routines.
   stdlib        Build and read back a trusted SDK in isolation. By default use bundled sources.
                 A custom source root must have common/ and actual/ subdirectories.
   --sdk=NAME    none, core (portable) or std (Core plus hosted services).
@@ -25,6 +32,8 @@ private const val HELP = """Usage: kzig compile <file.kt|folder>... [-o file.zig
                 Without -o, write source to stdout unless a dump is requested.
   --emit-index  Write .kzig.json with source hashes, layout and effect hints (requires -o).
   --emit-header Write a sibling .h with C imports and exports (requires -o).
+  --zig-backend=source|ast|direct  Default source. ast writes .zig and a .kzast tree (requires -o).
+                direct emits an indexed .kza tree only, for kzig-driver.
   --cache DIR   Verify, then reuse per-module KLIB files. Off by default.
   --target NAME  native (default), ARCH-OS[-LIB] or OS-ARCH[-LIB].
                 Example: linux-aarch64-glibc, equivalent to aarch64-linux-gnu.
@@ -42,7 +51,13 @@ private const val HELP = """Usage: kzig compile <file.kt|folder>... [-o file.zig
   --stack-traces  Record up to 16 Kotlin source sites on exceptional exits.
   --gc-stress    Collect at every eligible managed allocation.
   --dump-capabilities  Show reachable runtime requirements and the first path.
-  --dump-analysis Print specialization, boxing and dispatch statistics.
+  --dump-analysis Print logical signatures, IR body counts, generic dependencies and effects.
+  --profile-generics  Measure dependency analysis time and compiler-thread allocations.
+  --analyze-regions  Analyze all generic templates, including those skipped by demand filtering.
+  --partial-specialization  Analyze on demand and extract profitable scalar regions (off by default).
+  --no-partial-specialization  Keep each physical function intact.
+  --profile-regions  Enable region analysis and measure its time and thread allocations.
+  --no-generic-tracking  Skip detailed dependency reports. Keep the same physical groups.
   --dump-layout Print physical field offsets, layout constraints and reference scan offsets.
   --default-c-struct  Require C layout for all value records.
   --dump-fir    Print resolved Kotlin FIR to stdout.
@@ -114,13 +129,20 @@ internal fun runCli(
             out.println(Compiler().compileStdlib(root, destination, catalog))
             return 0
         }
-        require(args.first() == "compile") { "expected 'compile' or 'stdlib'" }
+        val command = args.first()
+        if (command == "precompile-runtime") {
+            require(args.size == 2 && args[1].endsWith(".kza")) { "expected one .kza file" }
+            val tree = Path(args[1])
+            return NativeBuild(command).execute(null, Profile().resolvedTarget, err, treeFile = tree)
+        }
+        val native = if (command in setOf("build-obj", "build-lib", "build-exe", "emit-bc")) NativeBuild(command) else null
+        require(command == "compile" || native != null) { "expected 'compile', 'stdlib' or a native build command" }
         if ("--next" in args) {
             val boundaries = listOf(0) + args.indices.filter { args[it] == "--next" } + args.size
             val jobs = boundaries.zipWithNext { begin, end -> args.subList(begin + 1, end) }
             require(jobs.all { "-o" in it && it.lastOrNull() != "-o" }) { "expected an output path in every --next job" }
             for ((i, job) in jobs.withIndex()) {
-                val code = runCli(listOf("compile") + job, out, err, compiler)
+                val code = runCli(listOf(command) + job, out, err, compiler)
                 if (code != 0) {
                     err.println("kzig: stopped at job ${i + 1} of ${jobs.size}")
                     return code
@@ -136,6 +158,12 @@ internal fun runCli(
         var dumpSdk = false
         var dumpCapabilities = false
         var dumpAnalysis = false
+        var trackGenerics = true
+        var profileGenerics = false
+        var analyzeRegions = false
+        var profileRegions = false
+        var partialSpecialization = false
+        var zigBackend: ZigBackend? = null
         var dumpLayout = false
         var defaultCStruct = false
         var dumpFir = false
@@ -150,7 +178,7 @@ internal fun runCli(
                 "-o" -> {
                     require(output == null && arguments.hasNext()) { "expected one output path after -o" }
                     output = Path(arguments.next())
-                    require(!output.name.endsWith(".kt")) { "expected a .zig output path or directory" }
+                    require(!output.name.endsWith(".kt")) { "expected an output path or directory" }
                 }
                 "--dep" -> {
                     require(arguments.hasNext()) { "expected --dep NAME=PATH" }
@@ -186,6 +214,12 @@ internal fun runCli(
                 "--gc-stress" -> profile = profile.copy(gcStress = true)
                 "--dump-capabilities" -> dumpCapabilities = true
                 "--dump-analysis" -> dumpAnalysis = true
+                "--no-generic-tracking" -> trackGenerics = false
+                "--profile-generics" -> profileGenerics = true
+                "--analyze-regions" -> analyzeRegions = true
+                "--profile-regions" -> profileRegions = true
+                "--partial-specialization" -> partialSpecialization = true
+                "--no-partial-specialization" -> partialSpecialization = false
                 "--dump-layout" -> dumpLayout = true
                 "--default-c-struct" -> defaultCStruct = true
                 "--dump-fir" -> dumpFir = true
@@ -197,8 +231,19 @@ internal fun runCli(
                         arguments.next()
                     } else arg.substringAfter('=')
                     profile = profile.copy(sdk = Sdk.parse(value))
+                } else if (arg == "--zig-backend" || arg.startsWith("--zig-backend=")) {
+                    require(zigBackend == null) { "duplicate --zig-backend" }
+                    val value = if (arg == "--zig-backend" && arguments.hasNext()) arguments.next() else arg.substringAfter('=', "")
+                    zigBackend = when (value) {
+                        "source" -> ZigBackend.SOURCE
+                        "ast" -> ZigBackend.AST
+                        "direct" -> ZigBackend.DIRECT
+                        else -> throw IllegalArgumentException("expected --zig-backend=source, ast or direct")
+                    }
                 } else if (arg.startsWith("--target")) {
                     profile = requireNotNull(profile.targetOption(arg, arguments)) { "unknown option '$arg'" }
+                } else if (native?.accept(arg, arguments) == true) {
+                    continue
                 } else {
                     require(!arg.startsWith("-")) { "unknown option '$arg'" }
                     inputs.add(Path(arg))
@@ -206,23 +251,49 @@ internal fun runCli(
             }
         }
         require(!index || output != null) { "--emit-index requires -o" }
+        require(zigBackend != ZigBackend.AST || output != null) { "--zig-backend=ast requires -o" }
         require(!header || output != null) { "--emit-header requires -o" }
         require(inputs.isNotEmpty()) { "missing Kotlin source" }
+        require(!profileGenerics || trackGenerics) { "--profile-generics requires generic tracking" }
+        require(trackGenerics || !(analyzeRegions || profileRegions || partialSpecialization)) {
+            "region analysis requires generic tracking"
+        }
         try {
             profile.resolvedTarget
         } catch (failure: CompilationError) {
             throw IllegalArgumentException(failure.diagnostic.message)
         }
-        if (output != null && !output.name.endsWith(".zig")) output = output.resolve("main.zig")
+        if (native != null) {
+            require(output != null) { "$command requires -o FILE" }
+            require(zigBackend == null || zigBackend == ZigBackend.DIRECT) { "$command requires the direct backend" }
+            zigBackend = ZigBackend.DIRECT
+            if (inputs.any { it.name.endsWith(".kza") }) {
+                require(inputs.size == 1 && libraries.isEmpty() && !header && !index) {
+                    "a compiled tree must be the only input. Generate headers and indexes during compile"
+                }
+                return native.execute(output, profile.resolvedTarget, err, treeFile = inputs.single())
+            }
+        }
+        val direct = zigBackend == ZigBackend.DIRECT
+        val suffix = if (direct) ".kza" else ".zig"
+        if (output != null && native == null) {
+            require(!output.name.endsWith(if (direct) ".zig" else ".kza")) { "expected a $suffix output path or directory" }
+            if (!output.name.endsWith(suffix)) output = output.resolve("main$suffix")
+        }
         val indexDirectory = if (index) output?.toAbsolutePath()?.parent else null
         val sources = readSources(inputs, "main", indexDirectory) + libraries.flatMap { (module, path) ->
             readSources(listOf(path), module, indexDirectory)
         }
+        val outputName = if (native != null) requireNotNull(output).nameWithoutExtension + ".kza" else output?.name ?: "main$suffix"
         val options = CompilerOptions(
-            dumpFir, dumpIr, output?.name ?: "main.zig", emitHeader = header,
+            dumpFir, dumpIr, outputName, emitHeader = header,
             cacheDirectory = cache, dumpLayout = dumpLayout, defaultCStruct = defaultCStruct, dumpAnalysis = dumpAnalysis,
             dumpCapabilities = dumpCapabilities, emitIndex = index, profile = profile,
             coreLibrary = coreLibrary, dumpSdk = dumpSdk,
+            trackGenericDependencies = trackGenerics, profileGenerics = profileGenerics,
+            analyzeRegions = analyzeRegions, profileRegions = profileRegions,
+            partialSpecialization = partialSpecialization,
+            zigBackend = zigBackend ?: ZigBackend.SOURCE,
         )
         val result = compiler.compile(CompilationRequest(sources, options, mapOf("main" to libraries.keys)))
         result.cacheEvents.forEach { err.println("kzig: cache $it") }
@@ -232,6 +303,7 @@ internal fun runCli(
             out.println(value.trimEnd())
         }
         if (!result.success) return 1
+        if (native != null) return native.execute(requireNotNull(output), profile.resolvedTarget, err, result.outputs)
         if (output != null) {
             publish(output.toAbsolutePath().parent, result.outputs)
         } else if (result.dumps.isEmpty()) {

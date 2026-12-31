@@ -2,13 +2,13 @@
 // nested C callbacks. The owning reference is rooted by the generated caller.
 threadlocal var kzt_held_monitor: ?*kzt_Guard = null;
 
-const kzt_Guard = struct {
+pub const kzt_Guard = struct {
     mutex: *kzt_std.atomic.Mutex,
     previous: ?*kzt_Guard,
     acquired: bool,
 
-    fn enter(self: *kzt_Guard, comptime T: type, object: kzt_Ref) void {
-        const cell: *kzt_Payload(T) = @alignCast(@fieldParentPtr("data", object.ptr(T)));
+    pub fn enter(self: *kzt_Guard, comptime T: type, object: kzt_Ref) void {
+        const cell = object.ptr(kzt_Payload(T));
         self.* = .{ .mutex = &cell.monitor, .previous = kzt_held_monitor, .acquired = true };
         var current = self.previous;
         while (current) |holder| : (current = holder.previous) {
@@ -29,7 +29,7 @@ const kzt_Guard = struct {
         kzt_held_monitor = self;
     }
 
-    fn leave(self: *kzt_Guard) void {
+    pub fn leave(self: *kzt_Guard) void {
         kzt_std.debug.assert(kzt_held_monitor == self);
         kzt_held_monitor = self.previous;
         if (self.acquired) self.mutex.unlock();

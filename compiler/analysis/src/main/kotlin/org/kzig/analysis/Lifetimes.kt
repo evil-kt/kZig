@@ -559,7 +559,7 @@ internal class Lifetimes(private val program: Program) {
                     }
                 }
                 is Pack -> expression(value.value).let { if (value.value.type.byReference) it else allocated(site, it) }
-                is Unpack -> expression(value.value)
+                is Unpack -> expression(value.value).also { if (!value.provenReference) read(it, site) }
                 is Call -> {
                     val target = targets.getValue(value.symbol)
                     val args = value.arguments.mapIndexed { index, arg ->
@@ -570,14 +570,17 @@ internal class Lifetimes(private val program: Program) {
                 }
                 is VirtualCall -> {
                     val args = value.args.map(::expression)
+                    read(args.first(), value.location)
                     value.targets.values.flatMapTo(mutableSetOf()) { call(it, args, value.location) }
                 }
-                is TypeTest -> expression(value.value)
-                is Hash -> expression(value.value)
+                is TypeTest -> expression(value.value).also { if (value.readsHeader) read(it, site) }
+                is Hash -> expression(value.value).also { if (value.value.type is DynamicType) read(it, site) }
                 is Convert -> expression(value.value)
                 is Unary -> expression(value.value)
                 is MachineCall -> { value.args.forEach(::expression); emptySet() }
-                is Equal -> expression(value.left) + expression(value.right)
+                is Equal -> (expression(value.left) + expression(value.right)).also {
+                    if (value.left.type is DynamicType && value.readsStorage(program)) read(it, site)
+                }
                 is Binary -> expression(value.left) + expression(value.right)
                 is Choice -> alternatives(value.arms, { it is Raise || it is Exit && it.statement is Return }, ::expression)
                 is Block -> {

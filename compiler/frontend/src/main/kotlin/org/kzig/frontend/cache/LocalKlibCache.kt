@@ -73,6 +73,8 @@ class LocalKlibCache(
             field(entry.key)
             field(request.options.emitHeader.toString())
             field(request.options.emitIndex.toString())
+            // Both backends can reuse the same IR. Only the verified output set differs.
+            if (request.options.zigBackend != ZigBackend.SOURCE) field(request.options.zigBackend.name)
             // Relocating inputs within a project changes the editor snapshot only.
             // Keep the serialized IR reusable and select a matching output oracle.
             if (request.options.emitIndex) {

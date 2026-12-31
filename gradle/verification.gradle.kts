@@ -27,6 +27,22 @@ val docs = registerVerification("checkDocs", "tests/docs/check.py")
 val dist = registerVerification("checkDistribution", "tests/distribution/run.py")
 dist.configure { dependsOn(":tools:cli:distZip") }
 val native = registerVerification("checkNative", "tests/native/run.py")
+val ast = registerVerification("checkZigAst", "tests/native/run.py", "--zig-ast")
+ast.configure { description = "Compare both Zig backends, replay native ASTs and execute the native suite" }
+val direct = registerVerification("checkZigDirect", "tests/native/run.py", "--zig-direct")
+val directCli = registerVerification("checkZigDirectCli", "tests/native/direct_build.py")
+val runtimeZir = registerVerification("checkRuntimeZir", "tests/native/runtime_cache.py")
+val driverInjection = registerVerification("checkDriverInjection", "tests/native/driver_injection.py")
+direct.configure {
+    description = "Verify the standalone driver and run the native suite from indexed trees"
+    dependsOn(directCli, runtimeZir, driverInjection)
+}
+val directStress = registerVerification("checkZigDirectGcStress", "tests/native/run.py", "--zig-direct")
+directStress.configure {
+    description = "Run the standalone driver with collection at each eligible allocation"
+    environment("KZIG_GC_STRESS", "1")
+    mustRunAfter(direct)
+}
 val stress = registerVerification("checkGcStress", "tests/native/run.py")
 stress.configure {
     environment("KZIG_GC_STRESS", "1")
@@ -63,8 +79,9 @@ val reportArgs = buildList {
     if (findProject(":tools:intellij-plugin") != null) add("--idea")
 }
 registerVerification("verifyKZig", "tests/verification/report.py", *reportArgs.toTypedArray()).configure {
-    description = "Run host, archive, native, GC pressure, JVM differential and cross-target checks"
-    dependsOn("check", "sourceZip", docs, dist, native, stress, coreSdk, differential, profiles, targets, platforms, corePlatforms, isolatedPlatforms, hosted)
+    description = "Run host, archive, driver, native, GC pressure, JVM differential and cross-target checks"
+    dependsOn("check", "sourceZip", docs, dist, native, stress, direct, directStress, coreSdk, differential,
+        profiles, targets, platforms, corePlatforms, isolatedPlatforms, hosted)
     if ("--idea" in reportArgs) dependsOn(":tools:intellij-plugin:buildPlugin")
     outputs.files("build/reports/kzig/summary.md", "build/reports/kzig/evidence.json")
     outputs.upToDateWhen { false }

@@ -6,7 +6,7 @@ import org.kzig.ir.*
 /** Both C directions share the exact signatures selected during IR lowering. */
 class CHeader {
     fun emit(program: Program, outputName: String): GeneratedFile {
-        val header = outputName.removeSuffix(".zig") + ".h"
+        val header = outputName.substringBeforeLast('.') + ".h"
         val guard = "KZIG_" + header.uppercase().replace(Regex("[^A-Z0-9_]"), "_") + "_INCLUDED"
         val lines = mutableListOf(
             "#ifndef $guard", "#define $guard", "", "#include <stdint.h>", "#include <stdbool.h>", "",

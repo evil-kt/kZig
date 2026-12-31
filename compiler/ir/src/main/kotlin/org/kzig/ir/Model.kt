@@ -6,7 +6,7 @@ import org.kzig.core.MachineOp
 
 /** Transient decisions consumed by the emitter. No serialization contract. */
 data class Program(
-    val functions: List<Function>,
+    val functions: List<PhysicalFunction>,
     val records: List<RecordType> = emptyList(),
     val usesSequences: Boolean = false,
     val usesDynamic: Boolean = false,
@@ -25,8 +25,38 @@ data class Program(
     val snapshotTypes: List<KType> = emptyList(),
     /** Optional precise allocator parameters for code scoped to fixed arenas. */
     val callerAllocators: Set<String>? = null,
+    val sequenceTypes: Set<SequenceType> = emptySet(),
+    /** Whole-program proof: all instances are unobserved stack temporaries. */
+    val headerlessTypes: Set<RecordType> = emptySet(),
+    val genericUses: List<GenericUse> = emptyList(),
+    val genericSummaries: List<GenericSummary> = emptyList(),
+    val implementations: Map<String, String> = emptyMap(),
+    val fieldReaders: Map<String, Int> = emptyMap(),
+    val specializationDiagnostics: List<org.kzig.core.Diagnostic> = emptyList(),
+    val projectedMethods: Map<ProjectedMethod,String> = emptyMap(),
+    val dependencyPlan: DependencyPlan? = null,
+    val genericDependencies: GenericDependencies? = null,
+    val logicalFunctions: List<LogicalFunction> = emptyList(),
+    val instantiations: InstantiationStats = InstantiationStats(),
+    val specializationRegions: RegionReport? = null,
+    val regionSelection: RegionSelection? = null,
+    val extractedRegions: List<ExtractedRegion>? = null,
 ) {
+    /** One closed-program namespace. Record IDs also identify typed global
+     * roots. A scalar box and a record with identical bytes remain distinct. */
+    val typeIds: Map<KType, Int> by lazy {
+        val types = linkedSetOf<KType>()
+        types.addAll(records)
+        types.addAll(dynamicTypes)
+        types.addAll(sequenceTypes)
+        types.withIndex().associate { (index, type) -> type to (index + 1) }
+    }
+    val interfaceIds: Map<DynamicType, Int> by lazy {
+        records.flatMap { it.interfaces }.distinct().sortedBy { it.name }
+            .withIndex().associate { (index, type) -> type to (index + 1) }
+    }
     val entry: Function? get() = functions.singleOrNull { it.entry }
+    val bySymbol by lazy { functions.associateBy { it.symbol } }
     val traces: Boolean get() = profile.stackTraces && throwing.isNotEmpty()
     val sharedGc: Boolean get() = "shared" in capabilities
     val localGc: Boolean get() = "local-gc" in capabilities || sharedGc
@@ -49,7 +79,10 @@ data class Program(
 enum class Linkage { EXPORT, EXTERNAL, INTERNAL }
 
 
-data class Function(
+/** Non-generic functions are also physical. Keep the short spelling inside existing passes. */
+typealias Function = PhysicalFunction
+
+data class PhysicalFunction(
     val symbol: String,
     val linkage: Linkage,
     val parameters: List<Slot>,
@@ -68,6 +101,15 @@ data class Function(
     val sourceName: String = symbol,
     val tasks: List<TaskPlan> = emptyList(),
     val worker: Boolean = false,
+    val constraints: List<ConstraintSite> = emptyList(),
+    /** Residual preconditions on this function after checking all concrete calls. */
+    val requiresNonGc: Set<AllocationEffect> = emptySet(),
+    val requiresNonShared: Set<AllocationEffect> = emptySet(),
+    val requiresNonRoot: Set<AllocationEffect> = emptySet(),
+    val instance: GenericUse? = null,
+    /** Post-substitution signature, including templates supplied by the SDK. */
+    val genericArguments: List<KType> = emptyList(),
+    val extracted: ExtractedRegion? = null,
 )
 
 /** Slots use identity so an inner binding cannot overwrite its shadowed name. */
@@ -122,11 +164,25 @@ data class GetField(val field: Field, val receiver: Expression) : Expression {
 }
 data class Equal(val left: Expression, val right: Expression, val byIdentity: Boolean, val ieee: Boolean = false) : Expression {
     override val type = Scalar.BOOL
+
+    /** Identity only compares handle bits, except for erased enum values.
+     * Null comparisons never need to inspect an object header. */
+    fun readsStorage(program: Program): Boolean {
+        if (left === NullRef || right === NullRef || left is EmptyBox || right is EmptyBox) return false
+        return !byIdentity || left.type is DynamicType && program.dynamicTypes.any { it is RecordType && it.enumeration }
+    }
 }
 data class IntegerLiteral(val value: Int) : Expression { override val type = Scalar.INT }
 data class BooleanLiteral(val value: Boolean) : Expression { override val type = Scalar.BOOL }
 data object UnitValue : Expression { override val type = Scalar.UNIT }
-data class Call(val symbol: String, val arguments: List<Expression>, override val type: KType, val location: SourceSpan) : Expression
+data class Call(
+    private val requested: String, val arguments: List<Expression>, override val type: KType, val location: SourceSpan,
+    val logical: LogicalFunction? = null,
+) : Expression {
+    /** Effects and lifetime checks follow the physical graph. The call boundary
+     * retains the nominal argument and result types for checking and repacking. */
+    val symbol: String get() = logical?.implementation ?: requested
+}
 data class Binary(
     val op: Operator, val left: Expression, val right: Expression, override val type: KType,
 ) : Expression
@@ -137,6 +193,8 @@ data class Choice(
 data class Block(
     val statements: List<Statement>, val value: Expression, val inlineSite: SourceSpan? = null,
     val inlineTarget: Int? = null,
+    /** Only the expanded body is subject to callee constraints. Inputs are evaluated by the caller. */
+    val inlineConstraints: List<ConstraintSite> = emptyList(),
 ) : Expression {
     override val type get() = value.type
 }
@@ -170,11 +228,19 @@ data class SequenceCall(
 data class Pack(val value: Expression, override val type: DynamicType) : Expression
 data class EmptyBox(override val type: DynamicType) : Expression
 enum class CastMode { REQUIRED, NULLABLE, SAFE }
-data class Unpack(val value: Expression, override val type: KType, val mode: CastMode = CastMode.REQUIRED) : Expression {
+data class Unpack(
+    val value: Expression, override val type: KType, val mode: CastMode = CastMode.REQUIRED,
+    val sourceNullable: Boolean = true,
+    val implicitReference: Boolean = false,
+) : Expression {
     val target get() = (type as? OptionalType)?.payload ?: type
+    /** Set by representation checking after collecting all field initializers. */
+    var provenReference = false
 }
 data class TypeTest(val value: Expression, val target: KType, val acceptsNull: Boolean = false) : Expression {
     override val type = Scalar.BOOL
+    /** A null check can inspect the handle. A dynamic type test reads the object. */
+    val readsHeader get() = value.type is DynamicType && target != ANY
 }
 data class VirtualCall(
     val args: List<Expression>,

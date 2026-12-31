@@ -35,6 +35,17 @@ fun Expression.rootSlot(): Slot? = when (this) {
     else -> null
 }
 
+/** A widened root descriptor retains its generation check. A known direct
+ * address cannot become an invalidated root handle. */
+fun Expression.requiresRootCheck(): Boolean = (type as? RefType)?.mayHoldRoot == true && !isDirectBorrow()
+
+fun Expression.isDirectBorrow(): Boolean = when (this) {
+    is Address -> direct && storage.rootSlot()?.promoted != true
+    is ReadOnly -> reference.isDirectBorrow()
+    is Read -> slot.refSource?.isDirectBorrow() == true
+    else -> false
+}
+
 fun KType.alwaysAligned(): Boolean {
     // Layout validation runs after lowering. Do not recurse indefinitely on
     // a malformed inline cycle while deciding a borrow's fast path.

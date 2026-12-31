@@ -15,13 +15,17 @@ fun sizeCheck(n: Int): Int {
     } catch (e: OutOfMemoryError) { -1 }
       catch (e: IllegalArgumentException) { -2 }
 }
-@CExport
-fun bounded(n: Int): Int = arena(strict = true, capacity = 8192) {
+@NoAlloc @NoThrow @NoBlock @NoShared
+private fun increment(n: Int): Int = n + 1
+@NoGcAlloc @NoBlock @NoShared
+private fun pipeline(n: Int): Int {
     val a=intArrayOf(n,1,2,3)
     val b=a.copyOf()
     b.copyInto(b,1,0,3)
-    b.filter { it>0 }.map { it+1 }.sum()
+    return b.filter { it>0 }.map { increment(it) }.sum()
 }
+@CExport
+fun bounded(n: Int): Int = arena(strict = true, capacity = 8192) { pipeline(n) }
 """)
     (folder/"caller.c").write_text("""
 #include "limits.h"
@@ -40,6 +44,17 @@ int main(void) {
     index=json.loads((folder/"limits.kzig.json").read_text())
     check("class kotlin.OutOfMemoryError" in log and "local-gc" not in index["capabilities"],
           "missing exception contract or unwanted GC")
+    functions={fn["name"]:fn for fn in index["functions"]}
+    check(set(functions["increment"]["constraints"])=={"NoAlloc","NoThrow","NoBlock","NoShared"} and
+          functions["increment"]["effects"]["allocations"]==[] and
+          functions["increment"]["effects"]["escapingExceptions"]==[] and
+          set(functions["pipeline"]["constraints"])=={"NoGcAlloc","NoBlock","NoShared"} and
+          functions["pipeline"]["requiresNonGc"]==[{"kind":"CURRENT"}] and
+          functions["pipeline"]["requiresNonShared"]==[{"kind":"CURRENT"}] and
+          not functions["pipeline"]["effects"]["mayBlock"] and
+          functions["bounded"]["effects"]["allocations"]==[{"kind":"REGION"}] and
+          not functions["bounded"]["requiresNonGc"] and not functions["bounded"]["requiresNonShared"],
+          "effect constraints lost through the Core pipeline")
     for mode in modes:
         run(ZIG,"build-obj","limits.zig","-O",mode,"-j2","-femit-bin=limits.o",cwd=folder)
         run(CC,"-Wall","-Werror","-std=c11","caller.c","limits.o","-o",mode,cwd=folder)

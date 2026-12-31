@@ -54,6 +54,11 @@ python3 tests/native/run.py
 
 ## M3 · 类型和布局
 
+- M3.13–14 [泛型参数依赖追踪](generic-dependencies.md)已接入[函数体生成前的分组](physical-functions.md)。保留每个逻辑调用的类型和约束，每个物理组只生成一个函数体。未启用自动擦除。
+- M3.15 [区域分析](specialization-regions.md)支持单独观察循环、分支和直线计算的依赖与边界，按可达物理实现估算剩余共享机会。默认关闭，只提供编译期统计。
+- M3.16 [部分特化](partial-specialization.md)可选提取完整标量循环、条件和直线运算。保留调用者的具体方法目标、非标量存储和 C ABI。
+- M3.17 [按需区域分析](demand-regions.md)在物理实现分组后筛选。显式分析仍能导出全部模板进行对照。
+
 - M3.01 在 [FIR 状态变换](../compiler/frontend/src/main/kotlin/org/kzig/frontend/fir/ValueClasses.kt) 中记录 value class 的完全限定名，解除 JVM 对该类的值表示要求。实测 Kotlin 2.5.0 的 `fullValueClasses` 单独启用时仍拒绝可变构造属性。kZig 保留原始语法，由 [IR 类型收集](../compiler/lowering/src/main/kotlin/org/kzig/lowering/Types.kt) 和后端决定值或身份表示。声明支持向主构造器提供字段，暂不支持自定义访问器与任意初始化块。归档 S03 的 Long 已可导出，正式负例换成了 Int?。
 - M3.02–04 [RecordsTest](../compiler/driver/src/test/kotlin/org/kzig/driver/RecordsTest.kt) 对照同一个库缓存中两种最终布局，验证约束路径、嵌套扫描信息、只读位置、身份运算、递归与不兼容字段错误。`--dump-layout` 给出字段和扫描偏移。`--default-c-struct` 对整个最终程序中的值记录施加 C 约束。Zig 使用有明确顺序的 `extern struct` 表达两种布局，每种都产生编译期大小、对齐和字段偏移检查。
 - T01–T03、T07 [Records.kt](../tests/testData/inputs/Records.kt) 与 [records.c](../tests/native/records.c) 在 Debug、ReleaseFast 下验证身份与复制、构造副作用顺序、按值双向 C ABI。A 的大小、对齐、数组步长为 12、4、12，字段偏移为 0、4、8。B 包含 A 和一个 Int，大小 16。
@@ -64,6 +69,10 @@ python3 tests/native/run.py
 - Zig 0.17.1 arm64 首次实测 `generics.zig` 共 254 行。Apple `size` 报告对象的 `__TEXT` 在 Debug 和 ReleaseFast 下分别为 1,236,271 与 3,004 字节，包含工具链辅助代码。测试脚本保存 `generics-size.txt`。两种模式下 `polymorphic(13)` 均为 42。以上数字只描述首轮用例，未给出普遍的性能结论。
 - 当前采用闭世界的直接调用或类型标识分派。普通接口与 Any 支持装入值副本和共享身份对象。泛型先支持常用的具体参数、主构造属性与顶层函数，不含通用泛型方法、星投影和接口继承体系。具体规模以[测试](../compiler/driver/src/test/kotlin/org/kzig/driver/GenericsTest.kt)为准。
 
+- M3.08 [对象模型](types.md#object-header)由[编译器测试](../compiler/driver/src/test/kotlin/org/kzig/driver/ObjectModelTest.kt)检查布局、恢复检查和效果，由[程序](../tests/testData/inputs/ObjectModel.kt)和 [C 端断言](../tests/native/objectmodel.c)检查派发、同布局不同类、值装箱、快照、自管对象及共享根释放后的存活。macOS arm64 上，1 KiB 严格区内一个 8 B 身份对象、一个 48 B 序列描述符和 121 个 8 B 引用恰好填满缓冲区。具体字段和泛型字段的容量一致。
+
+- M3.09–11 [展平用例](../tests/testData/inputs/Flat.kt)与 [C 调用方](../tests/native/flat.c)验证 16、12、8 B 三种步长，以及字段借用、异常写回、构造副作用、快照和 1 KiB 容量。[函数复用用例](../tests/testData/inputs/Sharing.kt)与 [C 调用方](../tests/native/sharing.c)验证 18 个逻辑实例发出 14 个实现。传值选择和递归调用可以共享，类型标签、方法目标不同的实现保持分离。声明约束和统计说明见[布局与泛型](layout-specialization.md)。
+
 <a id="m4"></a>
 
 ## M4 · 借用和区域
@@ -72,6 +81,9 @@ python3 tests/native/run.py
 - M4.03 普通 Class 与显式 Ref 采用[低两位和描述符](experiments.md)。[地址往返测试](../runtime/memory/ref_test.zig) 覆盖直接、本地、共享、内部字段和空值。稳定强根、域检查与共享访问见 [M7](#m7)。
 - M4.04 [函数摘要](../compiler/analysis/src/main/kotlin/org/kzig/analysis/Effects.kt) 用工作队列处理递归，记录参数读写、返回来源和保存关系。`link(parent,child)` 和递归转发都得到 `NONE write=[0] store=[1->0]`。未知 C 调用保守处理。`@NoEscape` 和 `@Isolated` 是调用方需保证的外部函数契约，编译器没有验证第三方机器码。
 - M4.05–09 [生命周期分析](../compiler/analysis/src/main/kotlin/org/kzig/analysis/Lifetimes.kt) 和 [ArenasTest](../compiler/driver/src/test/kotlin/org/kzig/driver/ArenasTest.kt) 检查标准区域的外部只读、严格区域、自管通道、浅复制、嵌套和同步 complete。未支持的闭包、协程和悬置交接会拒绝编译。分析对控制流合并采取保守策略，尚未覆盖所有别名形态。
+- M4.10 [函数分配约束](effects.md)使用独立推导的效果检查 `@NoAlloc` 和 `@NoGcAlloc`。[编译器测试](../compiler/driver/src/test/kotlin/org/kzig/driver/AllocationConstraintsTest.kt)验证定义处错误、递归与虚调用、嵌套列表、内联展开和跨模块缓存。[固定容量测试](../tests/sdk/limits.py)让受约束的 Core 集合操作在严格 Arena 内运行。Debug 和 ReleaseFast 下各通过 7 项原生检查。
+
+- M4.11 [函数约束测试](../compiler/driver/src/test/kotlin/org/kzig/driver/FunctionConstraintsTest.kt)覆盖 `@NoThrow`、`@NoBlock` 和 `@NoShared` 的定义处检查、调用点条件、组合、接口继承和跨模块缓存。[异常用例](../tests/testData/inputs/Exceptions.kt)中的 `choose` 在内部处理算术异常与自定义异常，仍可满足三条约束。
 
 <a id="m5"></a>
 
@@ -154,7 +166,7 @@ python3 tests/native/run.py
 
 ## 扩展验收
 
-从项目根目录运行 `./gradlew verifyKZig`，它依赖主机检查、源码和 CLI 打包、发行包解压测试、两条原生测试线、JVM 差分、配置裁剪及跨平台检查。成功后读取 `build/reports/kzig/summary.md` 和 `build/reports/kzig/evidence.json`。后者逐项列出本轮原生程序、宿主模块、Zig 运行时与差分数量。上面各里程碑的数字记录当时的验收子集。
+按[原生构建](direct.md)准备好独立 Driver 后，从项目根目录运行 `./gradlew verifyKZig`。它包含主机检查、源码和 CLI 打包、发行包解压测试、独立 Driver 和源码的常规及 GC 压力测试、JVM 差分、配置裁剪及跨平台检查。成功后读取 `build/reports/kzig/summary.md` 和 `build/reports/kzig/evidence.json`。后者逐项列出本轮原生程序、宿主模块、Zig 运行时与差分数量。上面各里程碑的数字记录当时的验收子集。
 
 含本机工具链路径的复测方式如下。IDEA SDK、Rosetta、固件与 Linux 内核的要求参阅[工具集成](tooling.md)和[平台说明](platforms.md)。这条命令用于本次 macOS 工作区。未准备本地工具链的环境可以按首页安装并调整参数。
 

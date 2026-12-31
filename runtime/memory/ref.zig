@@ -102,7 +102,7 @@ pub const kzt_Ref = extern struct {
     }
 };
 
-fn kzt_borrow(allocator: @import("std").mem.Allocator, target: anytype) !kzt_Ref {
+pub fn kzt_borrow(allocator: @import("std").mem.Allocator, target: anytype) !kzt_Ref {
     const module = kzt_ref_module;
     const address = @intFromPtr(target);
     if (comptime @hasDecl(module, "kzt_shared_owner")) {

@@ -6,6 +6,7 @@ import os
 import platform
 from pathlib import Path
 import struct
+import sys
 import zlib
 
 import run as harness
@@ -14,6 +15,12 @@ from run import ROOT, KZIG, ZIG, check, run, boot
 OUT = ROOT / "build/hosted"
 harness.OUT = OUT
 ARCHES = ("aarch64", "x86_64")
+OBSERVERS = {
+    "Snapshot": "pub extern fn kzig_trace(event: u32) void;\npub extern fn kzig_gc_event(event: u32) void;\n",
+    "Workers": "pub extern fn kzig_fail_worker_start(i: usize) bool;\n",
+    "Monitors": "pub extern fn kzig_monitor_event(event: u32) void;\n",
+    "Blocking": "pub extern fn kzig_input_event() void;\n",
+}
 CASES = ("Locations", "NullableRoots", "Pointers", "Buffers", "Strings", "Shared", "SharedValues", "HandleViews", "Weak", "Atomics", "Monitors", "Tasks", "Workers", "Blocking", "Snapshot", "ScopeTargets", "Trace")
 
 
@@ -35,10 +42,10 @@ def verify_format(binary, target):
         raise ValueError(f"unsupported hosted target {target}")
 
 
-def hosted(target, rosetta):
+def hosted(target, rosetta, direct):
     folder = OUT / target.split("-")[0]
     folder.mkdir(exist_ok=True)
-    code = folder / (target + ".zig")
+    code = folder / (target + (".kza" if direct else ".zig"))
     binary = folder / ("hosted" if "-linux-" in target else target + (".exe" if "-windows-" in target else ""))
     arch, os_name, *_ = target.split("-")
     if os_name == "linux":
@@ -48,11 +55,15 @@ def hosted(target, rosetta):
     else:
         selection = ["--target", target]
     layout = run(KZIG, "compile", "tests/platform/Hosted.kt", "--gc-stress", *selection,
+                 *(["--zig-backend=direct"] if direct else []),
                  "--emit-header", "--dump-layout", "--dump-capabilities", "-o", code)
     check(f"zigTarget={target}" in layout.splitlines(), layout)
     check("Frame value C" in layout and "size=24 align=8 fields=[id@0, size@8, tag@16]" in layout, layout)
     check("size=72 align=8 fields=[tag@64, field@0] scan=[24]" in layout, layout)
-    run(ZIG, "build-exe", code, "-target", target, "-O", "ReleaseSmall", "-j2", f"-femit-bin={binary}")
+    if direct:
+        run(KZIG, "build-exe", code, *selection, "-O", "ReleaseSmall", "-o", binary)
+    else:
+        run(ZIG, "build-exe", code, "-target", target, "-O", "ReleaseSmall", "-j2", f"-femit-bin={binary}")
     verify_format(binary, target)
     arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
     system = {"Darwin": "macos", "Linux": "linux-musl", "Windows": "windows-gnu"}.get(platform.system())
@@ -104,19 +115,21 @@ def kernel(arch):
     return path
 
 
-def linux(arch):
+def linux(arch, direct):
     target = arch + "-linux-musl"
     folder = OUT / arch
     files = [folder / "init", folder / "hosted"]
     cc = (ZIG, "cc", "-target", target, "-std=c11", "-static", "-Os", "-UNDEBUG", "-Wall", "-Wextra", "-Werror")
     run(*cc, "tests/platform/linux-init.c", "-o", files[0])
     jobs = []
+    extension = ".kza" if direct else ".zig"
     for case in CASES:
         stem = case.lower()
         source = "tests/tasks/Tasks.kt" if case == "Tasks" else "tests/testData/inputs/" + case + ".kt"
         jobs.append([source, "--target", target, "--gc-stress", "--emit-header",
+                     *(["--zig-backend=direct"] if direct else []),
                      *(["--experimental-tasks"] if case == "Tasks" else []),
-                     *(["--stack-traces"] if case in ("Trace", "Workers") else []), "-o", folder / (stem + ".zig")])
+                     *(["--stack-traces"] if case in ("Trace", "Workers") else []), "-o", folder / (stem + extension)])
     if os.getenv("KZIG_SEPARATE_JOBS") == "1" or os.name == "nt":
         for args in jobs:
             run(KZIG, "compile", *args)
@@ -124,29 +137,31 @@ def linux(arch):
         run(KZIG, "compile", *(v for i, args in enumerate(jobs) for v in ((["--next"] if i else []) + args)))
     for case in CASES:
         stem = case.lower()
-        code = folder / (stem + ".zig")
+        code = folder / (stem + extension)
         obj = folder / (stem + ".o")
         binary = folder / stem
         caller = "tests/tasks/tasks.c" if case == "Tasks" else "tests/native/" + stem + ".c"
-        if case == "Snapshot":
-            with code.open("a") as stream:
-                stream.write("pub extern fn kzig_trace(event: u32) void;\n")
-                stream.write("pub extern fn kzig_gc_event(event: u32) void;\n")
-        if case == "Workers":
-            with code.open("a") as stream:
-                stream.write("pub extern fn kzig_fail_worker_start(i: usize) bool;\n")
-        if case == "Monitors":
-            with code.open("a") as stream:
-                stream.write("pub extern fn kzig_monitor_event(event: u32) void;\n")
+        observer = OBSERVERS.get(case)
+        if observer:
+            if direct:
+                from direct_tree import append_observer
+                append_observer(code)
+            else:
+                with code.open("a") as stream:
+                    stream.write(observer)
         if case == "Blocking":
-            with code.open("a") as stream:
-                stream.write("pub extern fn kzig_input_event() void;\n")
             run(*cc, "-pthread", "-I", folder, "-c", caller, "-o", obj)
-            run(ZIG, "build-exe", code, obj, "-target", target, "-lc", "-static", "-O", "ReleaseSafe",
-                "-j2", f"-femit-bin={binary}")
+            if direct:
+                run(KZIG, "build-exe", code, "--link", obj, "--target", target, "-lc", "-O", "ReleaseSafe", "-o", binary)
+            else:
+                run(ZIG, "build-exe", code, obj, "-target", target, "-lc", "-static", "-O", "ReleaseSafe",
+                    "-j2", f"-femit-bin={binary}")
         else:
-            run(ZIG, "build-obj", code, "-target", target, *(["-lc"] if case == "Workers" else []),
-                "-O", "ReleaseSafe", "-j2", f"-femit-bin={obj}")
+            flags = ["-lc"] if case == "Workers" else []
+            if direct:
+                run(KZIG, "build-obj", code, "--target", target, *flags, "-O", "ReleaseSafe", "-o", obj)
+            else:
+                run(ZIG, "build-obj", code, "-target", target, *flags, "-O", "ReleaseSafe", "-j2", f"-femit-bin={obj}")
             run(*cc, "-pthread", "-DKZIG_STRESS", "-I", folder, caller, obj, "-o", binary)
         verify_format(binary, target)
         files.append(binary)
@@ -163,19 +178,26 @@ def linux(arch):
 
 
 def main():
+    global OUT
     parser = argparse.ArgumentParser()
+    parser.add_argument("--direct", action="store_true", help="use the standalone driver for all kZig programs")
     parser.add_argument("--linux-boot", action="store_true", help="run native C callers inside two diskless Linux guests")
     parser.add_argument("--rosetta", action="store_true", help="execute translated x86_64-macos on Apple Silicon")
     opts = parser.parse_args()
+    if opts.direct:
+        OUT = harness.OUT = ROOT / "build/hosted-direct"
+        sys.path.append(str(ROOT / "tests/native"))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "commands.log").write_text("")
     rows = []
     for arch in ARCHES:
         for abi in ("linux-musl", "macos", "windows-gnu"):
-            rows.append(hosted(arch + "-" + abi, opts.rosetta))
+            rows.append(hosted(arch + "-" + abi, opts.rosetta, opts.direct))
         if opts.linux_boot:
-            linux(arch)
+            linux(arch, opts.direct)
             rows[-3][2] = "qemu-linux"
+        if opts.direct:
+            check(not list(OUT.rglob("*.zig")), "unexpected application Zig source")
         (OUT / "matrix.csv").write_text("target,bytes,result\n" + "".join(",".join(row) + "\n" for row in rows))
 
 

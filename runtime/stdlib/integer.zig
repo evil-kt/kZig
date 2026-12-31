@@ -24,7 +24,7 @@ fn kzt_digit(c: u16) u16 {
     };
 }
 
-fn kzt_parseInteger(comptime T: type, text: kzt_Text, radix: i32) ?T {
+pub fn kzt_parseInteger(comptime T: type, text: kzt_Text, radix: i32) ?T {
     const units = text.slice();
     if (units.len == 0) return null;
     const negative = units[0] == '-';

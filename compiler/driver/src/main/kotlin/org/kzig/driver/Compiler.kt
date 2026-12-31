@@ -14,7 +14,16 @@ import org.kzig.analysis.analyze
 import org.kzig.ir.describeLayouts
 import org.kzig.analysis.describeAnalysis
 import org.kzig.zig.ZigEmitter
+import org.kzig.zig.ZigAstEmitter
 import org.kzig.zig.CHeader
+
+/** Runtime composition lives in the backend. Only the native shell asks for a module on disk. */
+fun prepareRuntime(tree: Path, cache: Path): Path? {
+    val header = java.nio.file.Files.newBufferedReader(tree).use { it.readLine() }
+    if (header == null || !header.startsWith("kzig-ast-v3 "))
+        throw java.io.IOException("UnsupportedVersion: expected a kzig-ast-v3 application tree")
+    return org.kzig.zig.runtimeModule(header.substringAfter(' '), cache)
+}
 
 class Compiler : KZigCompiler {
     /** A separate phase with no application source roots or application options. */
@@ -29,6 +38,7 @@ class Compiler : KZigCompiler {
         val outputs = mutableListOf<GeneratedFile>()
         val dumps = mutableMapOf<String, String>()
         val events = mutableListOf<String>()
+        var specializationDiagnostics = emptyList<Diagnostic>()
         try {
             val target = request.options.profile.resolvedTarget
             validate(request)
@@ -36,12 +46,22 @@ class Compiler : KZigCompiler {
             val sdk = if (profile.usesCore) CoreLibrary.load(request.options.coreLibrary) else null
             val sdkApi = sdk?.additionalApi.orEmpty()
             var valueClasses = emptySet<String>()
+            var verifyingCache = false
             fun generateProgram(files: List<IrFile>, sources: Map<String, SourceInput>, values: Set<String>, core: LinkedCore?): List<GeneratedFile> {
+                val dependencyProfile = if (!verifyingCache && request.options.profileGenerics) org.kzig.ir.DependencyProfile() else null
+                val regionProfile = if (!verifyingCache && request.options.profileRegions) org.kzig.ir.DependencyProfile() else null
+                val planner = org.kzig.analysis.FunctionPlanner(request.options.defaultCStruct)
                 val model = Lowering(
                     sources + core?.sources.orEmpty(), request.dependencies, values, core?.bridges.orEmpty(), profile.sdk,
-                ).lower(files + core?.files.orEmpty())
-                val program = analyze(model, request.options)
-                if (request.options.dumpSdk) dumps["sdk"] = buildString {
+                    request.options.trackGenericDependencies, dependencyProfile,
+                    request.options.analyzeRegions || (request.options.profileRegions && !request.options.partialSpecialization),
+                    regionProfile, request.options.partialSpecialization,
+                ).lower(files + core?.files.orEmpty(), planner::plan)
+                val program = analyze(model, request.options, planner)
+                if (dependencyProfile != null) dumps["generic-profile"] = dependencyProfile.describe()
+                if (regionProfile != null) dumps["region-profile"] = regionProfile.describe("region")
+                if (!verifyingCache) specializationDiagnostics = program.specializationDiagnostics
+                if (!verifyingCache && request.options.dumpSdk) dumps["sdk"] = buildString {
                     appendLine("sdk=${profile.sdkName}")
                     if (sdk != null) {
                         appendLine("core=${sdk.fingerprint}")
@@ -54,7 +74,7 @@ class Compiler : KZigCompiler {
                     appendLine("selected=${bindings.size}")
                     for (item in bindings) appendLine("${item.origin} ${item.signature} @ ${item.location}")
                 }.trimEnd()
-                if (request.options.dumpCapabilities) {
+                if (!verifyingCache && request.options.dumpCapabilities) {
                     dumps["capabilities"] = buildString {
                         appendLine("target=${target.name}")
                         appendLine("targetArch=${target.targetArch}")
@@ -67,13 +87,17 @@ class Compiler : KZigCompiler {
                         program.capabilities.forEach { (key, path) -> appendLine("$key: $path") }
                     }.trimEnd()
                 }
-                if (request.options.dumpAnalysis) dumps["analysis"] = program.describeAnalysis()
-                if (request.options.dumpLayout) dumps["layout"] = program.describeLayouts()
+                if (!verifyingCache && request.options.dumpAnalysis) dumps["analysis"] = program.describeAnalysis()
+                if (!verifyingCache && request.options.dumpLayout) dumps["layout"] = program.describeLayouts()
                 if (program.functions.isEmpty() && program.records.isEmpty()) {
                     throw CompilationError(Diagnostic(Stage.IR, "no supported top-level functions"))
                 }
                 return buildList {
-                    add(ZigEmitter().emit(program, request.options.outputName))
+                    when (request.options.zigBackend) {
+                        ZigBackend.SOURCE -> add(ZigEmitter().emit(program, request.options.outputName))
+                        ZigBackend.AST -> addAll(ZigAstEmitter().emit(program, request.options.outputName))
+                        ZigBackend.DIRECT -> add(ZigAstEmitter().direct(program, request.options.outputStem + ".kza"))
+                    }
                     if (request.options.emitHeader) add(CHeader().emit(program, request.options.outputName))
                     if (request.options.emitIndex) add(analysisIndex(program, request, core?.bindings.orEmpty(), sdk?.fingerprint))
                 }
@@ -94,7 +118,12 @@ class Compiler : KZigCompiler {
                     if (request.options.dumpFir && values.isNotEmpty()) dumps["values"] = values.sorted().joinToString()
                     outputs += generate(module.files, sources, values)
                 }
-                if (diagnostics.isEmpty() && outputs.isNotEmpty()) cache?.store(outputs, valueClasses, ::generate)
+                if (diagnostics.isEmpty() && outputs.isNotEmpty()) {
+                    // Validation may reject a partial KLIB graph. Its dumps
+                    // must not replace the source program's published analysis.
+                    verifyingCache = true
+                    cache?.store(outputs, valueClasses, ::generate)
+                }
                 else if (cache != null) events += "bypass: source diagnostics"
             }
         } catch (e: CompilationError) {
@@ -102,6 +131,7 @@ class Compiler : KZigCompiler {
         } catch (e: Exception) {
             diagnostics += Diagnostic(Stage.DRIVER, "compiler failure: ${e.javaClass.simpleName}: ${e.message}")
         }
+        diagnostics += specializationDiagnostics
         if (diagnostics.any { it.severity == Severity.ERROR }) {
             outputs.clear()
         } else if (outputs.isEmpty()) {
@@ -113,6 +143,9 @@ class Compiler : KZigCompiler {
     private fun validate(request: CompilationRequest) {
         fun invalid(reason: String): Nothing = throw CompilationError(Diagnostic(Stage.INPUT, reason))
         if (request.sources.isEmpty()) invalid("no Kotlin sources")
+        if ((request.options.analyzeRegions || request.options.profileRegions || request.options.partialSpecialization) &&
+            !request.options.trackGenericDependencies)
+            invalid("region analysis requires generic tracking")
         if (!request.options.profile.stdlib && request.options.profile.usesCore) invalid("--nostd conflicts with the selected SDK")
         if (request.options.coreLibrary != null && !request.options.profile.usesCore) invalid("--core-klib requires --sdk=core or --sdk=std")
         if (request.sources.distinctBy { it.module to it.path }.size != request.sources.size) invalid("duplicate source path")
@@ -138,8 +171,9 @@ class Compiler : KZigCompiler {
         }
         (modules + request.dependencies.keys).forEach(::visit)
         val name = request.options.outputName
-        if (!name.endsWith(".zig") || name.length == 4 || '/' in name || '\\' in name || name.any { it.isISOControl() }) {
-            invalid("expected a .zig output file name")
+        val extension = if (request.options.zigBackend == ZigBackend.DIRECT && name != "main.zig") ".kza" else ".zig"
+        if (!name.endsWith(extension) || name.length == extension.length || '/' in name || '\\' in name || name.any { it.isISOControl() }) {
+            invalid("expected a $extension output file name")
         }
     }
 }

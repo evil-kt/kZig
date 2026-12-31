@@ -6,7 +6,7 @@
 
 ## 已按讨论落实的方向
 
-- 复用 Kotlin 的解析器和 K2，FIR 负责引用成员、值类型和部分诊断，FIR2IR 后接管后端。kZig 编译器只写出 Zig 源码和辅助文件，单独的测试工具负责调用 Zig、C 编译器和模拟器。
+- 复用 Kotlin 的解析器和 K2，FIR 负责引用成员、值类型和部分诊断，FIR2IR 后接管后端。可选 Zig 源码或索引树输出。CLI 的[原生构建命令](direct.md)可通过索引树生成目标文件，测试工具另行调用 C 编译器和模拟器。
 - 普通 class 保留身份。data class 默认按值复制，`@IdentityClass` 恢复身份。内联持有图统一传播 `@CStruct`，同一次编译的每个具体类型只有一个可寻址布局。
 - 对象存储与引用权限分别判断。值变量取址若可能活过原栈槽，会改变放置策略。普通 class 字段保留隐式引用，源码不需手写 Ref。
 - 本地堆采用单代非移动式回收。共享堆只等待需要交接的访问线程。严格 Arena 的准备、隔离计算、恢复及 complete 分开处理。SelfHostMemory 由调用方负责释放。
@@ -47,4 +47,4 @@
 
 ## 复核入口
 
-运行 `./gradlew verifyKZig` 后检查 `build/reports/kzig/summary.md`。默认跨平台测试只对本机可直接执行的程序运行断言。要复现 Linux 来宾、双架构 UEFI 及裸机运行，请按[平台说明](platforms.md)提供对应工具，再启用相关开关。
+先按[原生构建](direct.md)准备独立 Driver，运行 `./gradlew verifyKZig` 后检查 `build/reports/kzig/summary.md`。默认跨平台测试只对本机可直接执行的程序运行断言。要复现 Linux 来宾、双架构 UEFI 及裸机运行，请按[平台说明](platforms.md)提供对应工具，再启用相关开关。

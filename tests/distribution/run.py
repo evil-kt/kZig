@@ -101,6 +101,22 @@ def verify():
             raise RuntimeError("sample snapshot differs")
         if not all((output / name).is_file() for name in ["sample.kzig.json", "sample.h"]):
             raise RuntimeError("missing companion output")
+        adapter = script.parents[1] / "share/kzig/ast"
+        for unit in ("AstBridge.zig", "CompilerInput.zig"):
+            if (adapter / unit).read_bytes() != (ROOT / "compiler/backend/zig/src/main/zig" / unit).read_bytes():
+                raise RuntimeError("incorrect AST adapter in distribution")
+        if (adapter / "prepare.py").read_bytes() != (ROOT / "tools/native/prepare.py").read_bytes():
+            raise RuntimeError("incorrect driver build tool in distribution")
+        for unit in ("Driver.zig", "options.zig"):
+            if (adapter / "driver" / unit).read_bytes() != (ROOT / "tools/native/driver" / unit).read_bytes():
+                raise RuntimeError("incorrect standalone driver in distribution")
+        direct = home / "direct only"
+        run([script, "compile", sample, "--zig-backend=direct", "-o", direct / "app.kza"], home, env)
+        if [f.name for f in direct.iterdir()] != ["app.kza"] or not (direct / "app.kza").read_bytes().startswith(b"kzig-ast-v3 "):
+            raise RuntimeError("direct compile published unexpected files")
+        run([script, "compile", sample, "--zig-backend=ast", "-o", output / "tree.zig"], home, env)
+        if (output / "tree.kzast").read_bytes().split(b"\n\n", 1)[1] != (output / "sample.zig").read_bytes():
+            raise RuntimeError("packaged AST backend disagrees with sample")
         run([script, "compile", sample, "--target", "linux-aarch64-glibc", "--emit-index",
              "-o", output / "triple.zig", "--next", sample, "--targetOs=Linux", "--targetArch=aarch64",
              "--targetLib=glibc", "--emit-index", "-o", output / "axes.zig"], home, env)

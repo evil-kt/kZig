@@ -20,26 +20,38 @@ private val storageClasses = iteratorInterfaces + setOf(
     "kotlin.collections.ArrayList", "java.util.ArrayList",
 )
 
-class Lowering(
+class Lowering @JvmOverloads constructor(
     private val sources: Map<String, SourceInput>,
     dependencies: Map<String, Set<String>>,
     values: Set<String> = emptySet(),
     sdkBridges: Set<IrCall> = emptySet(),
     sdk: Sdk? = null,
+    private val trackDependencies: Boolean = true,
+    private val dependencyProfile: DependencyProfile? = null,
+    private val analyzeRegions: Boolean = false,
+    private val regionProfile: DependencyProfile? = null,
+    private val partialSpecialization: Boolean = false,
 ) {
     private val modules = ModuleGraph(dependencies, sdkBridges, sdk)
     private val types = Types(sources, values, modules)
     private val exports = C_EXPORTS.map { FqName(it) }
-    private val signatures = linkedMapOf<IrSimpleFunction, Function>()
+    private val signatures = linkedMapOf<IrSimpleFunction, LogicalFunction>()
     private val templates = mutableSetOf<IrSimpleFunction>()
-    private val instances = linkedMapOf<Pair<IrSimpleFunction, List<KType>>, Function>()
+    private val instances = linkedMapOf<Pair<IrSimpleFunction, List<KType>>, LogicalFunction>()
+    private val pending = ArrayDeque<Pair<IrSimpleFunction, List<KType>>>()
+    private val paths = mutableMapOf<String, List<Expansion<IrSimpleFunction>>>()
+    private var expanding = emptyList<Expansion<IrSimpleFunction>>()
     private val globals = mutableSetOf<String>()
 
-    fun lower(input: List<IrFile>): Program {
+    fun lower(input: List<IrFile>, plan: (List<RecordType>, List<FunctionCandidate>, List<GenericUse>?) -> FunctionGroups): Program {
         val files = input.sortedWith(compareBy(
             { sources.getValue(it.fileEntry.name).module }, { sources.getValue(it.fileEntry.name).path },
         ))
         types.collect(files)
+        val regions = analyzeRegions || partialSpecialization
+        val dependencies = if (types.rules.hasFunctions) DependencyCollector(types, dependencyProfile, regions, regionProfile, partialSpecialization).also {
+            if (dependencyProfile == null) it.collect() else dependencyProfile.measure(it::collect)
+        } else null
         val names = types.allRecords().associate { it.name to it.source }.toMutableMap()
         for (file in files) {
             val source = sources.getValue(file.fileEntry.name)
@@ -70,12 +82,14 @@ class Lowering(
                     if (declaration.isSuspend || declaration.parameters.any { it.isNoinline }) {
                         source.fail(declaration, "inline callbacks cannot be noinline or suspend")
                     }
+                    types.checkTemplate(declaration)
                     continue
                 }
                 if (declaration.typeParameters.isNotEmpty()) {
                     if (declaration.isExternal || exports.any { declaration.hasAnnotation(it) }) {
                         source.fail(declaration, "generic functions require a concrete C wrapper")
                     }
+                    types.checkTemplate(declaration)
                     templates.add(declaration)
                     continue
                 }
@@ -98,28 +112,124 @@ class Lowering(
             }
         }
         val functions = mutableListOf<Function>()
-        fun lowerBody(fn: IrSimpleFunction, signature: Function) {
+        var slices = emptyMap<String, List<ScalarSlice>>()
+        val scalarEdges = if (partialSpecialization) mutableMapOf<String, List<String>>() else null
+        fun lowerBody(fn: IrSimpleFunction, signature: LogicalFunction) {
             val source = sources.getValue(fn.file.fileEntry.name)
-            functions += Body(source, fn, signature, signatures, modules, globals, types, ::instantiate, functions).lower()
+            val binding = if (trackDependencies && signature.instance != null) dependencies?.bind(fn, signature.symbol) else null
+            functions += Body(source, fn, signature, signatures, modules, globals, types, ::instantiate, functions,
+                dependencies = binding, slices = slices[signature.symbol].orEmpty()).lower()
         }
         signatures.forEach(::lowerBody)
-        var i = 0
-        while (i < instances.size) {
-            val (key, signature) = instances.entries.elementAt(i++)
+        val candidates = mutableListOf<FunctionCandidate>()
+        val deferred = mutableListOf<Pair<IrSimpleFunction, List<KType>>>()
+        val order = mutableMapOf<String, Int>()
+        var conservative = 0
+        var built = 0
+        fun enter(key: Pair<IrSimpleFunction, List<KType>>): LogicalFunction {
+            val signature = instances.getValue(key)
+            expanding = paths[signature.symbol].orEmpty()
             types.typeArguments = key.first.typeParameters.zip(key.second).toMap()
-            lowerBody(key.first, signature)
+            return signature
         }
-        val records = types.allRecords()
+        fun materialize(key: Pair<IrSimpleFunction, List<KType>>) {
+            val signature = enter(key)
+            if (signature.instance != null) built++
+            lowerBody(key.first, signature)
+            paths.remove(signature.symbol)
+        }
+
+        // Discover logical signatures, including nested calls that would be
+        // invisible if only the representative's body were ever visited.
+        val start = functions.size
+        while (pending.isNotEmpty()) {
+            val singles = mutableListOf<Pair<IrSimpleFunction, List<KType>>>()
+            while (pending.isNotEmpty()) {
+                val key = pending.removeFirst()
+                val fn = key.first
+                val signature = enter(key)
+                order[signature.symbol] = order.size
+                val logical = signature.takeIf { it.instance != null }
+                val recipe = if (logical == null) null else dependencies?.recipe(fn)
+                if (logical == null || dependencies == null || recipe == null || recipe.open && recipe.readPath == null) {
+                    singles += key
+                    continue
+                }
+                val source = sources.getValue(fn.file.fileEntry.name)
+                for ((node, type) in recipe.storage) types.resolve(type, source, node)
+                val targets = recipe.calls.map { node ->
+                    val supplied = node.typeArguments.map {
+                        types.resolve(it ?: source.fail(node, "expected a concrete type"), source, node)
+                    }
+                    val target = instantiate(node.symbol.owner, supplied, node, source)
+                        ?: source.fail(node, "missing template target")
+                    target.symbol
+                }
+                if (targets.isNotEmpty()) scalarEdges?.put(signature.symbol, targets)
+                if (!recipe.transport && recipe.readPath == null) {
+                    // A closed singleton can have a reusable scalar subregion
+                    // even when a typed method prevents whole-function sharing.
+                    if (partialSpecialization && recipe.storage.isEmpty() && dependencies.mayDefer(fn)) {
+                        conservative++
+                        deferred += key
+                        continue
+                    }
+                    singles += key
+                    continue
+                }
+                candidates += FunctionCandidate(logical, dependencies.template(fn), targets, recipe.readPath)
+                deferred += key
+            }
+            if (singles.isNotEmpty()) {
+                plan(types.allRecords(), emptyList(), null)
+                for (key in singles) {
+                    if (instances.getValue(key).instance != null) conservative++
+                    materialize(key)
+                }
+            }
+        }
+        val uses = types.rules.observations()
+        val layout = plan(types.allRecords(), candidates, uses)
+        if (regions && dependencies != null) {
+            slices = dependencies.collectRegions(full = analyzeRegions) {
+                regionImplementations(functions, instances, deferred, scalarEdges.orEmpty())
+            }
+        }
+        for (key in deferred) {
+            val signature = instances.getValue(key)
+            if (signature.implementation == signature.symbol) materialize(key)
+        }
+        check(pending.isEmpty() && layout.records.size == types.allRecords().size) {
+            "incomplete generic signature discovery"
+        }
+        // Preserve declaration order independently of when a group became ready.
+        functions.subList(start, functions.size).sortBy { order[it.symbol] ?: Int.MAX_VALUE }
+        val symbols = instances.values.filter { it.instance != null }.associateBy { it.symbol }
+        val aliases = symbols.values.filter { it.implementation != it.symbol }.associate { it.symbol to it.implementation }
+        val bodies = if (aliases.isEmpty()) functions else functions.map { fn ->
+            if (fn.calls.none { it in aliases }) fn else fn.copy(
+                calls = fn.calls.mapTo(linkedSetOf()) { aliases[it] ?: it })
+        }
+        val logicals = uses.mapNotNull { use ->
+            val logical = symbols[use.symbol] ?: return@mapNotNull null
+            if (logical.instance === use) logical else logical.copy(instance = use).also { it.bind(logical.implementation) }
+        }
+        check(built == symbols.size - aliases.size)
         val erased = instances.keys.count { it.second.all { type -> type is DynamicType } }
         return Program(
-            functions, records, types.usesSequences, types.usesDynamic, types.usesRefs, types.usesRegions, types.usesManual, types.usesText, types.dynamicTypes.toList(),
+            bodies, layout.records, types.usesSequences, types.usesDynamic, types.usesRefs, types.usesRegions, types.usesManual, types.usesText, types.dynamicTypes.toList(),
             exceptions = ThrowableTypes.builtins + types.exceptions,
             stats = SpecializationStats(instances.size - erased, erased, types.boxSites, types.virtualCalls),
+            genericUses = uses, logicalFunctions = logicals, implementations = aliases, fieldReaders = layout.readers,
+            instantiations = InstantiationStats(symbols.size, built, conservative),
+            extractedRegions = if (partialSpecialization) bodies.mapNotNull { it.extracted } else null,
+            dependencyPlan = if (trackDependencies) dependencies?.plan() else null,
         )
     }
 
-    private fun instantiate(fn: IrSimpleFunction, supplied: List<KType>): Function? {
+    private fun instantiate(fn: IrSimpleFunction, supplied: List<KType>, node: IrCall, caller: SourceInput): LogicalFunction? {
         if (fn !in templates) return null
+        val use = types.rules.use(fn, supplied, caller.at(node), node.typeArguments, types.typeArguments)
         // A type parameter inside Array<T> (including Array<out T>) controls
         // storage stride and tracing. An erased Any slot can have a different
         // representation even when T is a reference.
@@ -137,23 +247,33 @@ class Lowering(
                 val base = ((it as? IrSimpleType)?.classifier?.owner as? IrClass)?.fqNameWhenAvailable?.asString()
                 base in storageClasses || base == "kotlin.Comparable"
             }
-            if (parameter.isReified || parameter in stored || concreteBound) type else types.generalize(type)
+            // The requested ABI is part of the logical signature. Explicit
+            // erasure must already be visible at the caller's conversion site.
+            when (use?.declaration?.parameters?.get(i)?.policy) {
+                RepresentationPolicy.ERASED -> ANY.also { types.usesDynamic = true }
+                RepresentationPolicy.SPECIALIZED, RepresentationPolicy.AUTO -> type
+                null -> if (parameter.isReified || parameter in stored || concreteBound) type else types.generalize(type)
+            }
         }
         val source = sources.getValue(fn.file.fileEntry.name)
-        if (instances.size >= 256) source.fail(fn, "unbounded generic function expansion")
         return instances.getOrPut(fn to args) {
+            val step = expansion(fn, args, node.typeArguments, expanding, caller, node)
             val outer = types.typeArguments
             try {
                 types.typeArguments = fn.typeParameters.zip(args).toMap()
                 val signature = declare(fn, source)
-                signature.copy(symbol = unique(signature.symbol, globals))
+                val symbol = unique(signature.symbol, globals)
+                val key = fn to args
+                paths[symbol] = expanding + step
+                pending.addLast(key)
+                signature.copy(symbol = symbol, instance = use, arguments = args)
             } finally {
                 types.typeArguments = outer
             }
-        }
+        }.also { use?.symbol = it.symbol }
     }
 
-    private fun declare(fn: IrSimpleFunction, source: SourceInput): Function {
+    private fun declare(fn: IrSimpleFunction, source: SourceInput): LogicalFunction {
         val entry = source.module == "main" && fn.parent is IrFile && fn.name.asString() == "main" && !fn.isExternal &&
             fn.parameters.all { it.kind == IrParameterKind.Regular } && exports.none { fn.hasAnnotation(it) }
         val linkage = when {
@@ -212,12 +332,32 @@ class Lowering(
             source.fail(fn, "process main expects no parameters or a single Array<String>")
         }
         if (entry && result !in setOf(Scalar.INT, Scalar.UNIT)) source.fail(fn, "process main must return Unit or Int")
-        return Function(symbol, linkage, parameters, result, source.at(fn), emptyList(), entry = entry,
+        return LogicalFunction(symbol, linkage, parameters, result, source.at(fn), entry = entry,
             sourceName = fn.fqNameWhenAvailable?.asString() ?: name,
             noEscape = fn.hasAnnotation(FqName("kzig.NoEscape")),
             isolated = fn.hasAnnotation(FqName("kzig.Isolated")),
+            constraints = types.constraints(fn),
         )
     }
+}
+
+/** Keep the declaring location of an interface constraint on every override.
+ * Use resolved annotations so imports and user-defined names cannot change the rules. */
+internal fun Types.constraints(fn: IrSimpleFunction): List<ConstraintSite> {
+    val sites = mutableListOf<ConstraintSite>()
+    val seen = mutableSetOf<IrSimpleFunction>()
+    fun collect(method: IrSimpleFunction) {
+        if (!seen.add(method)) return
+        val src = sourceOf(method) ?: return
+        for (kind in EffectConstraint.entries) {
+            val annotation = method.getAnnotation(FqName("kzig.${kind.annotation}")) ?: continue
+            val name = method.fqNameWhenAvailable?.asString() ?: method.name.asString()
+            sites += ConstraintSite(kind, name, src.at(if (annotation.startOffset >= 0) annotation else method))
+        }
+        method.overriddenSymbols.forEach { collect(it.owner) }
+    }
+    collect(fn)
+    return sites
 }
 
 internal fun unique(raw: String, used: MutableSet<String>): String {

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "build/reports/kzig"
 CC = os.getenv("CC", "cc")
 CXX = os.getenv("CXX", "c++")
-SANITIZE = ("shared", "sharedvalues", "handleviews", "weak", "atomics", "monitors", "buffers",
+SANITIZE = ("shared", "sharedvalues", "objectmodel", "flat", "sharing", "handleviews", "weak", "atomics", "monitors", "buffers",
             "manualobject", "manualpaths", "pointers", "locations", "snapshot", "nullableroots",
             "trace", "scopetargets")
 
@@ -25,9 +25,11 @@ def run(*cmd, content=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stress", action="store_true", help="use the completed GC stress build")
+    parser.add_argument("--direct", action="store_true", help="use the standalone driver's completed build")
     parser.add_argument("--sanitize", action="store_true", help="instrument C callers with ASan and UBSan")
     options = parser.parse_args()
-    src = ROOT / ("build/native-stress" if options.stress else "build/native")
+    suffix = ("-stress" if options.stress else "") + ("-direct" if options.direct else "")
+    src = ROOT / "build" / ("native" + suffix)
     if platform.system() == "Darwin":
         os.environ.setdefault("MACOSX_DEPLOYMENT_TARGET", ".".join(platform.mac_ver()[0].split(".")[:2]))
     tests = json.loads((src / "results.json").read_text())
@@ -43,7 +45,7 @@ def main():
         print(f"PASS {standard}, {len(names)} headers included twice")
         result[standard] = len(names)
     if options.sanitize:
-        out = ROOT / "build/abi-check"
+        out = ROOT / "build" / ("abi-check" + suffix)
         out.mkdir(exist_ok=True, parents=True)
         for name in SANITIZE:
             obj = src / "ReleaseFast" / (name + ".o")
@@ -54,7 +56,7 @@ def main():
             print("PASS instrumented C caller", name)
         result["instrumented_callers"] = SANITIZE
     REPORT.mkdir(exist_ok=True, parents=True)
-    filename = "headers-stress.json" if options.stress else "headers.json"
+    filename = "headers" + suffix + ".json"
     (REPORT / filename).write_text(json.dumps(result, indent=2) + "\n")
 
 

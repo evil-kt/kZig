@@ -5,10 +5,49 @@ import org.kzig.ir.*
 import org.kzig.ir.Function
 
 fun Program.describeAnalysis(): String = buildString {
+    genericSummaries.forEach { item ->
+        append("generic ${item.declaration.name} instances=${item.instances}")
+        item.implementations?.let { append(" implementations=$it") }
+        item.storage?.let { append(" storage=${it.minSize}..${it.maxSize}") }
+        item.ranges.forEach { (name, r) ->
+            append(" $name[size=${r.minSize}..${r.maxSize} align=${r.minAlign}..${r.maxAlign}]")
+        }
+        item.layouts?.let { append(" layouts=$it") }
+        appendLine()
+    }
     appendLine(stats)
+    if (instantiations.signatures > 0) {
+        appendLine("generic IR signatures=${instantiations.signatures} bodies=${instantiations.bodies} " +
+            "avoided=${instantiations.avoided} conservative=${instantiations.conservative}")
+        implementations.forEach { (logical, physical) -> appendLine("$logical shared implementation $physical") }
+    }
+    genericDependencies?.let { appendDependencies(it) }
+    regionSelection?.let { selection ->
+        val mode = if (selection.demand) "demand" else "full"
+        appendLine("region selection mode=$mode templates=${selection.templates} analyzed=${selection.analyzed} skipped=${selection.skipped.size}")
+        for (item in selection.skipped) {
+            val name = genericDependencies?.declarations?.get(item.template)?.template?.declaration?.name
+            appendLine("  skipped #${item.template} $name ${item.reason} maxOps=${item.maxOperations}")
+        }
+    }
+    specializationRegions?.let { appendRegions(it) }
+    extractedRegions?.let { regions ->
+        appendLine("partial specialization helpers=${regions.size}")
+        for (region in regions) {
+            val callers = functions.count { region.symbol in it.calls }
+            appendLine("  extracted ${region.template}.${region.region} ${region.kind} ${region.symbol} " +
+                "${region.input} -> ${region.output} callers=$callers @ ${region.source}")
+        }
+    }
     val traces = escapeTraces()
     functions.forEach { fn ->
         appendLine("${fn.symbol}: ${effects.getValue(fn.symbol).describe()} stack=${fn.stackSlots} temporary=${fn.temporary}")
+        fieldReaders[fn.symbol]?.let { appendLine("  shared scalar read @$it") }
+        if (fn.constraints.isNotEmpty() || fn.requiresNonGc.isNotEmpty() ||
+            fn.requiresNonShared.isNotEmpty() || fn.requiresNonRoot.isNotEmpty()) {
+            append("  constraints=${fn.constraints.map { it.kind.annotation }} requiresNonGc=${fn.requiresNonGc}")
+            appendLine(" requiresNonShared=${fn.requiresNonShared} requiresNonRoot=${fn.requiresNonRoot}")
+        }
         traces[fn.symbol]?.let { trace -> appendLine("  via ${trace.render()}") }
         for (task in fn.tasks) {
             appendLine("  task ${task.handle} phases=${task.phases.size} " +
@@ -19,7 +58,10 @@ fun Program.describeAnalysis(): String = buildString {
 
 /** Monotone work list. Revisit every caller (including virtual and recursive
  * callers) whose callee acquired new information. No fixed depth cutoff. */
-internal class EffectAnalyzer(private val program: Program) {
+internal class EffectAnalyzer(val program: Program) {
+    // Save storage provenance for allocation and shared access checks. Use
+    // identity so syntactically equal expressions in different regions stay distinct.
+    val backing = java.util.IdentityHashMap<Expression, BackingStores>()
     val functions = program.functions.associateBy { it.symbol }
     val results = functions.mapValuesTo(linkedMapOf()) { (_, fn) ->
         if (fn.linkage != Linkage.EXTERNAL) Effects() else {
@@ -51,7 +93,7 @@ internal class EffectAnalyzer(private val program: Program) {
         val lowered = program.functions.map { fn ->
             if (results.getValue(fn.symbol).promoted.isEmpty()) fn else fn.copy(allocates = true)
         }
-        return program.copy(functions = lowered, effects = results)
+        return FunctionConstraints(program.copy(functions = lowered, effects = results), backing).run()
     }
 }
 
@@ -65,22 +107,28 @@ private typealias Origins = Set<Origin>
  * owners. A local address can survive a return only in caller-owned storage. */
 private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
     private val env = mutableMapOf<Slot, MutableSet<Origin>>()
+    private val aliases = mutableMapOf<Slot, Slot>()
     // Keep object identity separate from its outgoing edges. Assigning
     // parent.child must never mark child itself as a write destination.
     private val ids = java.util.IdentityHashMap<Expression, Int>()
     private val edges = mutableMapOf<Origin, MutableSet<Origin>>()
+    private val views = mutableSetOf<Origin>()
+    private var returnsView = false
     private val releases = sortedSetOf<Int>()
     private val replaces = sortedSetOf<Int>()
     private var failures = mutableSetOf<Origin>()
     private val retainedByResult = sortedSetOf<Int>()
+    private val retainedScopes = linkedSetOf<AllocationOrigin>()
     private val allocationStores = linkedSetOf<AllocationStore>()
 
-    private fun reachable(roots: Origins): Origins {
-        if (roots.isEmpty() || edges.isEmpty()) return roots
+    private fun reachable(roots: Origins, viewsOnly: Boolean = false): Origins {
+        if (roots.isEmpty() || edges.isEmpty() || viewsOnly && views.isEmpty()) return roots
         val seen = roots.toMutableSet()
         val pending = ArrayDeque(roots)
         while (pending.isNotEmpty()) {
-            for (child in edges[pending.removeFirst()].orEmpty()) if (seen.add(child)) pending.addLast(child)
+            val owner = pending.removeFirst()
+            if (viewsOnly && owner !in views) continue
+            for (child in edges[owner].orEmpty()) if (seen.add(child)) pending.addLast(child)
         }
         return seen
     }
@@ -89,8 +137,10 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
         if (children.isNotEmpty() && edges.getOrPut(owner) { mutableSetOf() }.addAll(children)) changed = true
     }
 
-    private fun fresh(node: Expression, children: Origins = emptySet(), domain: AllocationOrigin = scope): Fresh {
+    private fun fresh(node: Expression, children: Origins = emptySet(), domain: AllocationOrigin = scope,
+                      view: Boolean = false): Fresh {
         val owner = Fresh(ids.getOrPut(node) { ids.size }, domain)
+        if (view && views.add(owner)) changed = true
         retain(owner, children)
         return owner
     }
@@ -137,7 +187,8 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
         return Effects(escape, reads, writes, returns, publishes, stores, resultScopes.isNotEmpty(), shared,
             suspend, unknown, promoted, resultScopes, retainedByResult, allocationStores, releases,
             parameters(reachable(failures)).toSortedSet(),
-            reachable(failures).filterIsInstance<Fresh>().mapTo(linkedSetOf()) { it.scope }, replaces)
+            reachable(failures).filterIsInstance<Fresh>().mapTo(linkedSetOf()) { it.scope }, replaces,
+            retainedScopes = retainedScopes, returnsView = returnsView)
     }
 
     private fun bind(slot: Slot, values: Origins) {
@@ -148,6 +199,7 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
     private fun parameters(origins: Origins) = origins.filterIsInstance<Parameter>().map { it.index }
 
     private fun transfer(values: Origins, returned: Boolean) {
+        if (returned && values.any { it in views }) returnsView = true
         for (origin in reachable(values)) when (origin) {
             is Parameter -> when {
                 !returned -> publishes.add(origin.index)
@@ -160,8 +212,9 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
                 promoted.add(slot.name)
                 if (returned) resultScopes.add(scope)
             }
-            is Fresh -> if (returned && (origin in values || origin.scope == AllocationOrigin.ATTACHED)) {
-                resultScopes.add(origin.scope)
+            is Fresh -> if (returned) {
+                if (origin in values || origin.scope == AllocationOrigin.ATTACHED) resultScopes.add(origin.scope)
+                else retainedScopes.add(origin.scope)
             }
         }
     }
@@ -195,6 +248,8 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
             }
             is Let -> {
                 lifetime[statement.slot] = lexicalDepth
+                val input = statement.initializer as? Read
+                if (input != null && !statement.slot.mutable) aliases[statement.slot] = aliases[input.slot] ?: input.slot
                 statement.initializer?.let { bind(statement.slot, expression(it)) }
             }
             is Assign -> bind(statement.slot, expression(statement.value))
@@ -227,6 +282,40 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
         }
     }
 
+    /** Keep access to an object distinct from access through a projection.
+     * In particular, a list's backing store is independent of its elements. */
+    private fun rememberBacking(value: Expression, origins: Origins) {
+        val list = value.type as? SequenceType
+        fun convert(candidates: Origins, nested: Boolean) = candidates.mapTo(linkedSetOf()) { owner ->
+            when (owner) {
+                is Parameter -> {
+                    val slot = fn.parameters[owner.index]
+                    val parameter = slot.type as? SequenceType
+                    val direct = !nested && (value is Read && (aliases[value.slot] ?: value.slot) == slot ||
+                        parameter != null && parameter.element == list?.element)
+                    AllocationEffect(if (direct) AllocationKind.PARAMETER else AllocationKind.CONTENTS, owner.index)
+                }
+                is Fresh -> AllocationEffect(when (owner.scope) {
+                    AllocationOrigin.CURRENT -> AllocationKind.CURRENT
+                    AllocationOrigin.LOCAL -> AllocationKind.LOCAL
+                    AllocationOrigin.GLOBAL -> AllocationKind.GLOBAL
+                    AllocationOrigin.REGION -> AllocationKind.REGION
+                    AllocationOrigin.MANUAL, AllocationOrigin.ATTACHED -> AllocationKind.MANUAL
+                })
+                is Local -> AllocationEffect(if (owner.slot.promoted) AllocationKind.CURRENT else AllocationKind.LOCAL)
+            }
+        }
+        val direct = when ((value.type as? RefType)?.kind) {
+            RefKind.GLOBAL -> setOf(AllocationEffect(AllocationKind.GLOBAL))
+            RefKind.SELF_HOST -> setOf(AllocationEffect(AllocationKind.MANUAL))
+            RefKind.ARENA -> setOf(AllocationEffect(AllocationKind.REGION))
+            else -> convert(reachable(origins, viewsOnly = true), nested = false)
+        }
+        val contents = if (list != null && !list.element.tracked()) direct
+            else convert(reachable(origins), nested = true) + direct.filter { it.parameter == null }
+        analysis.backing[value] = BackingStores(direct, contents)
+    }
+
     private fun invoke(site: Expression, symbol: String, args: List<Expression>, origins: List<Origins>, at: SourceSpan): Origins {
         val effect = analysis.results.getValue(symbol)
         val target = analysis.functions.getValue(symbol)
@@ -255,10 +344,17 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
         effect.stores.forEach { store(origins[it.destination], origins[it.source]) }
         effect.allocationStores.forEach { store(origins[it.destination], setOf(fresh(site, domain = contextual(it.scope)))) }
         effect.publishes.forEach { transfer(origins[it], false) }
-        val result = effect.returns.flatMapTo(mutableSetOf()) { origins[it] }
+        val result = effect.returns.flatMapTo(mutableSetOf()) {
+            // A projection such as getChild(box) may even have the same
+            // declared type as its owner. Keep the reachable domains.
+            if (site.type.tracked() && (it in effect.reads || args[it].type != site.type)) {
+                reachable(origins[it])
+            } else origins[it]
+        }
         val captures = effect.retainedByResult.flatMapTo(mutableSetOf()) { origins[it] }
+        effect.retainedScopes.forEach { captures += fresh(site, domain = contextual(it)) }
         if (effect.resultScopes.isEmpty()) result.addAll(captures)
-        effect.resultScopes.forEach { result.add(fresh(site, captures, contextual(it))) }
+        effect.resultScopes.forEach { result.add(fresh(site, captures, contextual(it), view = effect.returnsView)) }
         return result
     }
 
@@ -414,7 +510,7 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
                 if (value.values.any { it == null } && value.type.layout.scan.isNotEmpty()) values += reachable(receiver)
                 if (value.type.identity) setOf(fresh(value, values)) else values
             }
-            is ListView -> setOf(fresh(value, expression(value.original)))
+            is ListView -> setOf(fresh(value, expression(value.original), view = true))
             is NewSequence -> {
                 expression(value.size)
                 val inputs = value.elements.orEmpty().flatMapTo(mutableSetOf(), ::expression)
@@ -440,7 +536,7 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
                         val children = if ((value.type as SequenceType).element.tracked()) reachable(receiver) else emptySet()
                         setOf(fresh(value, children))
                     }
-                    SequenceOp.REVERSE -> setOf(fresh(value, receiver))
+                    SequenceOp.REVERSE -> setOf(fresh(value, receiver, view = true))
                     else -> reachable(receiver)
                 }
             }
@@ -453,16 +549,19 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
             }
             is VirtualCall -> {
                 val args = value.args.map(::expression)
+                reads += parameters(args.first())
                 value.targets.values.flatMapTo(mutableSetOf()) { invoke(value, it, value.args, args, value.location) }
             }
             is Pack -> expression(value.value).let { if (value.value.type.byReference) it else setOf(fresh(value, it)) }
-            is Unpack -> expression(value.value)
-            is TypeTest -> expression(value.value)
+            is Unpack -> expression(value.value).also { if (!value.provenReference) reads += parameters(it) }
+            is TypeTest -> expression(value.value).also { if (value.readsHeader) reads += parameters(it) }
             is Hash -> expression(value.value).also { reads += parameters(it) }
             is Convert -> expression(value.value)
             is Unary -> expression(value.value)
             is MachineCall -> { value.args.forEach(::expression); emptySet() }
-            is Equal -> expression(value.left) + expression(value.right)
+            is Equal -> (expression(value.left) + expression(value.right)).also {
+                if (value.left.type is DynamicType && value.readsStorage(analysis.program)) reads += parameters(it)
+            }
             is Binary -> expression(value.left) + expression(value.right)
             is Choice -> value.arms.flatMapTo(mutableSetOf()) { (condition, result) ->
                 expression(condition)
@@ -471,6 +570,7 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
             is Block -> nested { visit(value.statements); expression(value.value) }.also { outlive(it, lexicalDepth) }
             is Exit -> { visit(value.statement); emptySet() }
         }
+        if (value.type.tracked()) rememberBacking(value, origins)
         return if (value.type.tracked() || value is Read && value.slot.receiver || value is Deref && value.type is RecordType) origins else emptySet()
     }
 }

@@ -17,6 +17,9 @@ internal class Capabilities(private val program: Program, private val profile: P
     private val handleAccesses = mutableSetOf<String>()
     private val sharedShapes = mutableSetOf<KType>()
     private val tags = mutableSetOf<KType>()
+    private val sequences = linkedSetOf<SequenceType>()
+    private val stackObjects = mutableSetOf<RecordType>()
+    private val materializedObjects = mutableSetOf<RecordType>()
     private val direct = mutableSetOf<String>()
     private val forwarding = mutableMapOf<String, MutableSet<String>>()
 
@@ -41,9 +44,18 @@ internal class Capabilities(private val program: Program, private val profile: P
         val fields = program.records.flatMap { record -> record.fields.map { it.type } }.flatMap { t ->
             if (t is OptionalType) listOf(t, t.payload) else listOf(t)
         }
+        val dynamic = program.dynamicTypes.filterTo(linkedSetOf()) { it in tags }
+        // A list may be widened before erasure. Its header describes the
+        // original allocation even when the caller sees a supertype.
+        if (dynamic.any { it is SequenceType }) dynamic.addAll(sequences)
         return program.copy(
             functions = functions,
-            dynamicTypes = program.dynamicTypes.filter { it in tags },
+            extractedRegions = program.extractedRegions?.filter { it.symbol in reached },
+            dynamicTypes = dynamic.toList(),
+            sequenceTypes = sequences,
+            headerlessTypes = stackObjects.filterTo(linkedSetOf()) {
+                it !in materializedObjects && it !in tags && it !in monitors && it !in snapshots
+            },
             usesSequences = "sequences" in reasons || fields.any { it is SequenceType },
             usesDynamic = "dynamic" in reasons || fields.any { it is DynamicType },
             usesRefs = snapshots.isNotEmpty() || "references" in reasons || "manual" in reasons || fields.any { it is RefType },
@@ -116,6 +128,7 @@ internal class Capabilities(private val program: Program, private val profile: P
         fun type(t: KType, where: SourceSpan) {
             when (t) {
                 is SequenceType -> {
+                    sequences += t
                     need("sequences", t.kind.name, where)
                     if (t.kind != SequenceKind.ARRAY) need("stdlib", "List", where)
                     type(t.element, where)
@@ -217,6 +230,11 @@ internal class Capabilities(private val program: Program, private val profile: P
             // Dispatch tables refer to layout and equality helpers even when
             // the source only performs a type test. Discard unreachable tags.
             when (e) {
+                is Construct -> if (e.type.identity) {
+                    if (e.stack) stackObjects += e.type else materializedObjects += e.type
+                }
+                is Copy -> if (e.type.identity) materializedObjects += e.type
+                is Shared -> e.subject?.let { materializedObjects += it }
                 is TypeTest -> if (e.value.type is DynamicType) {
                     tags.add(e.target)
                     type(e.target, at)
@@ -267,6 +285,7 @@ internal class Capabilities(private val program: Program, private val profile: P
                 return
             }
             super.expression(e)
+            e.currentAllocation(at, ::allocation)
             when (e) {
                 is Print, is ReadLine, is MonotonicNanos -> {
                     if (program.entry == null) throw CompilationError(
@@ -294,25 +313,14 @@ internal class Capabilities(private val program: Program, private val profile: P
                     if (e.op.weak) need("weak-roots", "GlobalMemory.${e.op}", e.location)
                 }
                 is LocalGc -> need("local-gc", "LocalGC.${e.op}", e.location)
-                is Construct -> if (e.type.identity && !e.stack && !e.manual) allocation("new ${e.type}", e.location)
-                is Copy -> if (e.type.identity) allocation("copy ${e.type}")
-                is Pack -> if (!e.value.type.byReference) allocation("box ${e.value.type.name}")
-                is ListView -> allocation("covariant list view", e.location)
-                is NewSequence -> allocation("array storage", e.location)
-                is SequenceCall -> if (e.op in setOf(SequenceOp.COPY, SequenceOp.REVERSE) ||
-                    (e.op == SequenceOp.GET && (e.args.first().type as SequenceType).projectsElements)) {
-                    allocation(e.op.name, e.location)
-                }
                 is NewException -> if (e.format != null) {
                     need("sdk-diagnostics", "scalar exception arguments", at)
                     type(TextType, at)
                 }
                 is ExceptionMessage -> e.materializeAt?.let {
                     need("sdk-diagnostics", "formatted exception message", it)
-                    allocation("formatted exception message", it)
                 }
                 is TextCall -> {
-                    if (e.op.allocates) allocation(e.op.name, e.location)
                     if (e.op == TextOp.PARSE) need("integer-parsing", e.op.name, e.location)
                     if (e.op == TextOp.DYNAMIC) need("erased-text", "Any.toString", e.location)
                 }

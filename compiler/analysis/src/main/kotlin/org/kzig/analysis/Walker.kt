@@ -4,7 +4,7 @@ import org.kzig.ir.*
 
 /** Evaluation-order traversal for analyses which do not transform the tree. */
 internal open class Walker {
-    fun statements(body: List<Statement>) = body.forEach(::statement)
+    open fun statements(body: List<Statement>) = body.forEach(::statement)
 
     open fun statement(s: Statement) {
         when (s) {

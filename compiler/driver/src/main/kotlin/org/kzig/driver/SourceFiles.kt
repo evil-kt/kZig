@@ -10,7 +10,10 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.*
 
 /** Prepare every file before the first rename. Restore earlier replacements on I/O failure. */
-fun publish(parent: Path, outputs: List<GeneratedFile>) {
+fun publish(parent: Path, outputs: List<GeneratedFile>) = publishArtifacts(parent, outputs, emptyMap())
+
+/** Native files are staged alongside headers and indexes without decoding binary bytes. */
+fun publishArtifacts(parent: Path, outputs: List<GeneratedFile>, binaries: Map<String, Path>) {
     Files.createDirectories(parent)
     val temporary = mutableListOf<Path>()
     val staged = linkedMapOf<Path, Path>()
@@ -18,14 +21,18 @@ fun publish(parent: Path, outputs: List<GeneratedFile>) {
     val replaced = mutableListOf<Path>()
     fun temp(): Path = Files.createTempFile(parent, ".kzig-", ".tmp").also(temporary::add)
     try {
-        for (output in outputs) {
-            val target = parent.resolve(output.name)
+        fun stage(name: String, write: (Path) -> Unit) {
+            val target = parent.resolve(name)
             if (target.parent != parent || target in staged) throw IOException("invalid output '$target'")
             if (Files.exists(target, NOFOLLOW_LINKS)) {
                 if (!Files.isRegularFile(target, NOFOLLOW_LINKS)) throw IOException("not a regular file: $target")
-                if (outputs.size > 1) backups[target] = Files.copy(target, temp(), REPLACE_EXISTING, COPY_ATTRIBUTES)
+                if (outputs.size + binaries.size > 1) backups[target] = Files.copy(target, temp(), REPLACE_EXISTING, COPY_ATTRIBUTES)
             }
-            staged[target] = Files.writeString(temp(), output.content)
+            staged[target] = temp().also(write)
+        }
+        for (output in outputs) stage(output.name) { Files.writeString(it, output.content) }
+        for ((name, file) in binaries) stage(name) {
+            Files.copy(file, it, REPLACE_EXISTING, COPY_ATTRIBUTES)
         }
         for ((target, file) in staged) {
             Files.move(file, target, REPLACE_EXISTING, ATOMIC_MOVE)

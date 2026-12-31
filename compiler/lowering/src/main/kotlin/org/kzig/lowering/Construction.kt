@@ -2,10 +2,48 @@
 
 package org.kzig.lowering
 
+import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.util.primaryConstructor
+import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
+import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.kzig.ir.*
+
+/** Initializers are inlined into the caller by initialize(). An ordinary
+ * scalar property does not require a separate discovery wave. Leave nested
+ * construction, implicit defaults and indirect template expansion to Body. */
+internal fun IrClass.initializerMayExpand(): Boolean {
+    var open = false
+    val visitor = object : IrVisitorVoid() {
+        override fun visitElement(element: IrElement) {
+            if (open) return
+            val type = when (element) {
+                is IrVariable -> element.type
+                is IrTypeOperatorCall -> element.typeOperand
+                is IrExpression -> element.type
+                else -> null
+            }
+            open = (type is IrSimpleType && type.arguments.isNotEmpty()) || when (element) {
+                is IrConstructorCall, is IrFunction -> true
+                is IrCall -> element.symbol.owner.typeParameters.isNotEmpty() ||
+                    element.symbol.owner.expandsAtCallSite() || element.arguments.any { it == null }
+                else -> false
+            }
+            if (!open) element.acceptChildrenVoid(this)
+        }
+    }
+    for (member in declarations) {
+        when (member) {
+            is IrProperty -> if (!member.isFakeOverride) member.backingField?.initializer?.accept(visitor, null)
+            is IrAnonymousInitializer -> member.body.accept(visitor, null)
+            else -> Unit
+        }
+        if (open) return true
+    }
+    return false
+}
 
 internal fun Body.initializing(receiver: IrExpression?, name: String): Slot? {
     val symbol = (receiver as? IrGetValue)?.symbol ?: return null

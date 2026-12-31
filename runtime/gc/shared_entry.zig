@@ -2,16 +2,16 @@ const kzt_Shared = if (@hasDecl(kzt_mod, "kzt_WeakSlots"))
     kzt_SharedRuntimeWithWeak(kzt_GC, kzt_mod.kzt_WeakSlots)
 else
     kzt_SharedRuntime(kzt_GC);
-var kzt_world = kzt_Shared.init(kzt_std.heap.page_allocator);
-threadlocal var kzt_thread: ?*kzt_Shared.Thread = null;
+pub var kzt_world = kzt_Shared.init(kzt_std.heap.page_allocator);
+pub threadlocal var kzt_thread: ?*kzt_Shared.Thread = null;
 threadlocal var kzt_auto_access = false;
 
-const kzt_Registration = struct {
+pub const kzt_Registration = struct {
     thread: kzt_Shared.Thread = undefined,
     attached: bool = false,
     reentry: bool = false,
 
-    fn enter(self: *kzt_Registration) void {
+    pub fn enter(self: *kzt_Registration) void {
         if (kzt_thread) |t| {
             if (t.state == .parked) {
                 t.resumeAccess(0);
@@ -24,7 +24,7 @@ const kzt_Registration = struct {
         self.attached = true;
     }
 
-    fn leave(self: *kzt_Registration) void {
+    pub fn leave(self: *kzt_Registration) void {
         kzt_checkpoint();
         if (self.reentry) _ = kzt_thread.?.suspendAccess();
         if (!self.attached) return;
@@ -48,7 +48,7 @@ pub fn kzt_touch(address: usize) void {
     kzt_thread.?.protectImplicit(address);
 }
 
-fn kzt_checkpoint() void {
+pub fn kzt_checkpoint() void {
     const t = kzt_thread orelse return;
     if (t.state != .shared) return;
     if (kzt_auto_access and t.depth == 1) {
@@ -79,34 +79,41 @@ fn kzt_wrap_root(handle: kzt_Shared.Handle, address: usize) !kzt_Ref {
     return .{ .bits = @intFromPtr(descriptor) | 3 };
 }
 
-fn kzt_register_root(ref: kzt_Ref, type_id: usize) !kzt_Ref {
-    if (ref.domain() != .shared) return error.PrivateEdge;
-    const address = ref.addressOf();
+// Registration records the identity object's actual ID. Open operations
+// check the requested type against that ID before exposing the address.
+fn kzt_protect_class(ref: kzt_Ref) !u32 {
+    if (ref.bits == 0 or ref.domain() != .shared) return error.PrivateEdge;
     kzt_enter();
-    try kzt_thread.?.protect(address);
+    try kzt_thread.?.protect(ref.addressOf());
+    return ref.ptr(kzt_Header).type_id;
+}
+
+pub fn kzt_register_root(ref: kzt_Ref) !kzt_Ref {
+    const type_id = try kzt_protect_class(ref);
+    const address = ref.addressOf();
     const handle = try kzt_thread.?.rootTyped(address, type_id);
     errdefer kzt_world.release(handle) catch {};
     return kzt_wrap_root(handle, address);
 }
 
-fn kzt_open_root(token: i64, type_id: usize) !kzt_Ref {
+pub fn kzt_open_root(token: i64, type_id: usize) !kzt_Ref {
     const handle: kzt_Shared.Handle = @bitCast(token);
     const address = try kzt_thread.?.acquireTyped(handle, type_id);
     defer kzt_thread.?.leave();
     return kzt_wrap_root(handle, address);
 }
 
-fn kzt_release_root(ref: kzt_Ref) bool {
+pub fn kzt_release_root(ref: kzt_Ref) bool {
     kzt_world.release(@bitCast(ref.token())) catch return false;
     return true;
 }
 
-fn kzt_shared_collect() !i32 {
+pub fn kzt_shared_collect() !i32 {
     const round = try kzt_world.collect(kzt_thread, null);
     return @intCast(round.reclaimed);
 }
 
-fn kzt_shared_live() i32 {
+pub fn kzt_shared_live() i32 {
     kzt_enter();
     const heap = &kzt_world.heap;
     while (!heap.allocation_lock.tryLock()) kzt_std.Thread.yield() catch {};
@@ -115,7 +122,7 @@ fn kzt_shared_live() i32 {
 }
 
 // Reading a shared field can transfer the last strong reference to this thread.
-fn kzt_transfer(value: anytype) @TypeOf(value) {
+pub fn kzt_transfer(value: anytype) @TypeOf(value) {
     const T = @TypeOf(value);
     if (T == kzt_Ref) {
         if (value.domain() == .shared) kzt_touch(value.owner());
@@ -136,7 +143,7 @@ pub const kzt_Pause = struct {
     depth: ?usize = null,
     auto: bool = false,
 
-    fn begin(isolated: bool) kzt_Pause {
+    pub fn begin(isolated: bool) kzt_Pause {
         const t = kzt_thread orelse return .{};
         if (t.state == .isolated) return .{};
         const token = kzt_Pause{
@@ -147,7 +154,7 @@ pub const kzt_Pause = struct {
         return token;
     }
 
-    fn end(self: kzt_Pause) void {
+    pub fn end(self: kzt_Pause) void {
         if (self.depth) |previous| {
             kzt_thread.?.resumeAccess(previous);
             kzt_auto_access = self.auto;

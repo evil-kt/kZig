@@ -1,107 +1,144 @@
 package org.kzig.zig
 
 import org.kzig.ir.*
+import org.kzig.zig.ZigNode.*
 
-/** Use ordered extern structs even for adaptive records. kZig already chose field order. */
-internal fun recordDefinition(record: RecordType): List<String> = buildList {
-    val id = name(record.name)
-    val layout = record.layout
-    add("const $id = extern struct {")
-    if (layout.physical.isEmpty()) add("    kzt_empty: u8 = 0,")
-    for (field in layout.physical) add("    ${name(field.name)}: ${type(field.type)},")
-    add("};")
-    add("comptime {")
-    add("    if (@sizeOf($id) != ${layout.size} or @alignOf($id) != ${layout.alignment}) @compileError(\"kZig layout mismatch\");")
-    for ((field, offset) in layout.offsets) {
-        val escaped = field.name.replace("\\", "\\\\").replace("\"", "\\\"")
-        add("    if (@offsetOf($id, \"$escaped\") != $offset) @compileError(\"kZig field layout mismatch\");")
-    }
-    add("}")
-    val scan = layout.scan.joinToString()
-    add("const ${name("kzt_scan_${record.name}")} = [_]usize{ $scan };")
-    if (!record.identity || record.data) {
-        val repr = type(record)
-        val equal = record.dataFields.map { field ->
-            equality(field.type, fieldAccess(record, "a", field), fieldAccess(record, "b", field), false)
-        }
-        val params = if (equal.isEmpty()) "_: $repr, _: $repr" else "a: $repr, b: $repr"
-        add("fn ${name("kzt_eq_${record.name}")}($params) bool {")
-        if (record.identity && equal.isNotEmpty()) {
-            add("    if (a.bits == b.bits) return true;")
-            add("    if (a.bits == 0 or b.bits == 0) return false;")
-        }
-        add("    return ${equal.joinToString(" and ").ifEmpty { "true" }};")
-        add("}")
-        val param = if (record.dataFields.isEmpty()) "_" else "object"
-        add("fn ${name("kzt_hash_${record.name}")}($param: $repr) i32 {")
-        if (record.identity && record.dataFields.isNotEmpty()) add("    if (object.bits == 0) return 0;")
-        add(if (record.dataFields.isEmpty()) "    const result: i32 = 0;" else "    var result: i32 = 0;")
-        for (field in record.dataFields) {
-            val part = hashCodeOf(field.type, fieldAccess(record, "object", field))
-            add("    result = result *% 31 +% ($part);")
-        }
-        add("    return result;")
-        add("}")
+internal fun memberPath(base: Z, fields: List<Field>) =
+    fields.fold(base) { owner, field -> owner.dot(name(field.name)) }
+
+internal fun fieldAccess(owner: RecordType, value: Z, field: Field): Z {
+    val base = if (owner.identity) invoke("kzt_data", id(name(owner.name)), value) else value.group()
+    return readPath(owner, base, listOf(field))
+}
+
+internal fun readPath(owner: RecordType, base: Z, path: List<Field>): Z {
+    val location = owner.locate(path)
+    if (!location.projected) return memberPath(base, location.fields)
+    val result = path.last().type as RecordType
+    return record(id(name(result.name)), result.layout.physical.map { leaf ->
+        name(leaf.name) to readPath(owner, base, path + leaf.path)
+    })
+}
+
+internal fun physicalFields(record: RecordType, args: List<Z>): List<Pair<String, Z>> {
+    if (!record.layout.flattened) return record.fields.zip(args) { field, value -> name(field.name) to value }
+    return record.layout.physical.map { leaf ->
+        val head = leaf.path.first()
+        val value = args[record.fields.indexOf(head)]
+        name(leaf.name) to if (leaf.path.size == 1) value
+            else readPath(head.type as RecordType, value.group().group(), leaf.path.drop(1))
     }
 }
 
-internal fun equality(type: KType, a: String, b: String, identity: Boolean, ieee: Boolean = false): String =
-    if (type is OptionalType) {
-        val inner = equality(type.payload, "($a).payload", "($b).payload", identity, ieee)
-        "(if (($a).has and ($b).has) $inner else ($a).has == ($b).has)"
-    } else if (type is RecordType && type.enumeration) {
-        "(($a).ordinal == ($b).ordinal)"
-    } else if (type is RecordType && type.identity && (identity || !type.data)) {
-        "(($a).bits == ($b).bits)"
-    } else if (type.floating && !ieee) {
-        "(${canonicalBits(type, a)} == ${canonicalBits(type, b)})"
-    } else if (type is SequenceType) {
-        "(($a).bits == ($b).bits)"
-    } else if (type == TextType) {
-        "($a).equals($b)"
-    } else if (type is ExceptionType) {
-        "(($a).id == ($b).id)"
-    } else if (type is RefType) {
-        "(($a).addressOf() == ($b).addressOf())"
-    } else if (type is DynamicType) {
-        if (identity) "kzt_identical($a, $b)" else "kzt_equal($a, $b)"
-    } else if (type is RecordType && !identity && (type.data || !type.identity)) {
-        "${name("kzt_eq_${type.name}")}($a, $b)"
-    } else "($a == $b)"
-
-internal fun fieldAccess(owner: KType, value: String, field: Field): String {
-    val base = if (owner is RecordType && owner.identity) "($value).ptr(${name(owner.name)})" else "($value)"
-    return "$base.${name(field.name)}"
-}
-
-internal fun runtime(path: String): String =
-    requireNotNull(ZigEmitter::class.java.getResource("/runtime/$path.zig")).readText().trimEnd()
-
-private fun canonicalBits(type: KType, value: String): String {
+private fun canonicalBits(type: KType, value: Z): Z {
     val repr = if (type == Scalar.FLOAT) "u32" else "u64"
     val nan = if (type == Scalar.FLOAT) "0x7fc00000" else "0x7ff8000000000000"
-    return "(if ($value != $value) @as($repr, $nan) else @as($repr, @bitCast($value)))"
+    return ZIf(value.ne(value), cast(repr, number(nan)), cast(repr, invoke("@bitCast", value))).group()
 }
 
-private fun fold64(bits: String): String =
-    "@as(i32, @bitCast(@as(u32, @truncate($bits ^ ($bits >> 32)))))"
+internal fun equality(type: KType, a: Z, b: Z, identity: Boolean, ieee: Boolean = false): Z {
+    fun compare(field: String) = a.group().dot(field).eq(b.group().dot(field)).group()
+    return when {
+        type is OptionalType -> {
+            val inner = equality(type.payload, a.group().dot("payload"), b.group().dot("payload"), identity, ieee)
+            val left = a.group().dot("has")
+            val right = b.group().dot("has")
+            ZIf(left.op("and", right), inner, left.eq(right)).group()
+        }
+        type is RecordType && type.enumeration -> compare("ordinal")
+        type is RecordType && type.identity && (identity || !type.data) -> compare("bits")
+        type.floating && !ieee -> canonicalBits(type, a).eq(canonicalBits(type, b)).group()
+        type is SequenceType -> compare("bits")
+        type == TextType -> a.group().call("equals", b)
+        type is ExceptionType -> compare("id")
+        type is RefType -> a.group().call("addressOf").eq(b.group().call("addressOf")).group()
+        type is DynamicType -> invoke(if (identity) "kzt_identical" else "kzt_equal", a, b)
+        type is RecordType -> invoke(name("kzt_eq_${type.name}"), a, b)
+        else -> a.eq(b).group()
+    }
+}
 
-internal fun hashCodeOf(type: KType, value: String): String = when (type) {
-    Scalar.BOOL -> "(if ($value) @as(i32, 1231) else @as(i32, 1237))"
-    Scalar.UBYTE -> "@as(i32, @as(i8, @bitCast($value)))"
-    Scalar.USHORT -> "@as(i32, @as(i16, @bitCast($value)))"
-    Scalar.UINT -> "@as(i32, @bitCast($value))"
+private fun fold64(bits: Z): Z = cast("i32", invoke("@bitCast", cast("u32",
+    invoke("@truncate", bits.op("^", bits.op(">>", num(32)).group())))))
+
+internal fun hashCodeOf(type: KType, value: Z): Z = when (type) {
+    Scalar.BOOL -> ZIf(value, cast("i32", num(1231)), cast("i32", num(1237))).group()
+    Scalar.UBYTE -> cast("i32", cast("i8", invoke("@bitCast", value)))
+    Scalar.USHORT -> cast("i32", cast("i16", invoke("@bitCast", value)))
+    Scalar.UINT -> cast("i32", invoke("@bitCast", value))
     Scalar.ULONG -> fold64(value)
-    Scalar.LONG -> fold64("@as(u64, @bitCast($value))")
-    Scalar.FLOAT -> "@as(i32, @bitCast(${canonicalBits(type, value)}))"
+    Scalar.LONG -> fold64(cast("u64", invoke("@bitCast", value)))
+    Scalar.FLOAT -> cast("i32", invoke("@bitCast", canonicalBits(type, value)))
     Scalar.DOUBLE -> fold64(canonicalBits(type, value))
-    Scalar.UNIT, Scalar.NEVER -> "@as(i32, 0)"
-    is Scalar -> "@as(i32, $value)"
-    TextType -> "($value).hashCode()"
-    is DynamicType -> "kzt_dynamic_hash($value)"
-    is RecordType -> if (!type.identity || type.data) "${name("kzt_hash_${type.name}")}($value)" else fold64("($value).bits")
-    is SequenceType -> fold64("($value).bits")
-    is RefType -> fold64("($value).addressOf()")
-    is ExceptionType -> fold64("($value).id")
-    is OptionalType -> "(if (($value).has) ${hashCodeOf(type.payload, "($value).payload")} else @as(i32, 0))"
+    Scalar.UNIT, Scalar.NEVER -> cast("i32", num(0))
+    is Scalar -> cast("i32", value)
+    TextType -> value.group().call("hashCode")
+    is DynamicType -> invoke("kzt_dynamic_hash", value)
+    is RecordType -> if (!type.identity || type.data) invoke(name("kzt_hash_${type.name}"), value) else fold64(value.group().dot("bits"))
+    is SequenceType -> fold64(value.group().dot("bits"))
+    is RefType -> fold64(value.group().call("addressOf"))
+    is ExceptionType -> fold64(value.group().dot("id"))
+    is OptionalType -> ZIf(value.group().dot("has"), hashCodeOf(type.payload, value.group().dot("payload")), cast("i32", num(0))).group()
+}
+
+internal fun checkLayout(test: Z, message: String) = ZIf(test, invoke("@compileError", string(message)))
+
+/** Every emitted aggregate preserves the physical order fixed by the layout planner. */
+internal fun Program.recordDefinition(record: RecordType): List<Z> = buildList {
+    val symbol = name(record.name)
+    val t = id(symbol)
+    val layout = record.layout
+    val members = buildList<Z> {
+        if (layout.physical.isEmpty()) add(FieldDecl("kzt_empty", id("u8"), num(0)))
+        for (field in layout.physical) add(FieldDecl(name(field.name), ty(field.type)))
+        if (record.identity) add(Binding(false, name("kzig.type"), null,
+            id("kzt_type_table").at(num(tag(record))), public = true))
+    }
+    add(letZ(symbol, Container(members, external = true)))
+    val checks = buildList {
+        fun offset(base: Z, field: String) = invoke("@offsetOf", base, string(field))
+        fun size(base: Z) = invoke("@sizeOf", base)
+        fun align(base: Z) = invoke("@alignOf", base)
+        add(checkLayout(size(t).ne(num(layout.size)).op("or", align(t).ne(num(layout.alignment))), "kZig layout mismatch"))
+        if (record.identity) {
+            val shape = objectLayout(record)
+            val cell = invoke("kzt_Payload", t)
+            if (shape.headerSize != 0) add(checkLayout(offset(cell, "head").ne(num(0))
+                .op("or", size(id("kzt_Header")).ne(num(shape.headerSize))), "kZig header mismatch"))
+            add(checkLayout(offset(cell, "data").ne(num(shape.payloadOffset))
+                .op("or", size(cell).ne(num(shape.size))).op("or", align(cell).ne(num(shape.alignment))), "kZig object layout mismatch"))
+            shape.monitorOffset?.let { add(checkLayout(offset(cell, "monitor").ne(num(it)), "kZig monitor layout mismatch")) }
+        }
+        for ((field, position) in layout.offsets)
+            add(checkLayout(offset(t, field.name).ne(num(position)), "kZig field layout mismatch"))
+    }
+    add(Prefix("comptime", ZBlock(checks)))
+    add(letZ(name("kzt_scan_${record.name}"), arrayOfZ(id("usize"), layout.scan.map(::num))))
+    if (!record.identity || record.data) {
+        val repr = ty(record)
+        val equal = record.dataFields.map { f ->
+            equality(f.type, fieldAccess(record, id("a"), f), fieldAccess(record, id("b"), f), false)
+        }
+        fun param(n: String) = (if (equal.isEmpty()) "_" else n) to repr
+        add(ZFn("", name("kzt_eq_${record.name}"), listOf(param("a"), param("b")), id("bool"), ZBlock(buildList {
+            if (record.identity && equal.isNotEmpty()) {
+                val a = id("a").dot("bits")
+                val b = id("b").dot("bits")
+                add(ZIf(a.eq(b), ret(bool(true))))
+                add(ZIf(a.eq(num(0)).op("or", b.eq(num(0))), ret(bool(false))))
+            }
+            add(ret(equal.joined("and", true)))
+        })))
+        val input = id("object")
+        val result = id("result")
+        add(ZFn("", name("kzt_hash_${record.name}"), listOf(param("object")), id("i32"), ZBlock(buildList {
+            if (record.identity && equal.isNotEmpty()) add(ZIf(input.dot("bits").eq(num(0)), ret(num(0))))
+            add(Binding(equal.isNotEmpty(), "result", id("i32"), num(0)))
+            for (f in record.dataFields) {
+                val part = hashCodeOf(f.type, fieldAccess(record, input, f))
+                add(result.assign(result.op("*%", num(31)).op("+%", part.group())))
+            }
+            add(ret(result))
+        })))
+    }
 }

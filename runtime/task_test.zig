@@ -1,6 +1,6 @@
 const std = @import("std");
 const GC = @import("gc/heap.zig").kzt_GC;
-const experiment = @import("experimental/task.zig");
+const experiment = @import("experimental/task.zig").kzt_tasks;
 const Status = experiment.Status;
 const expect = std.testing.expect;
 const equal = std.testing.expectEqual;

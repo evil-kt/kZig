@@ -162,7 +162,7 @@ internal fun Body.sequence(node: IrCall, fq: String?): Expression? {
     return SequenceCall(kind, source.at(node), args, result)
 }
 
-private val sequenceFactories = setOf("kotlin.arrayOf", "kotlin.intArrayOf", "kotlin.byteArrayOf", "kotlin.longArrayOf",
+internal val sequenceFactories = setOf("kotlin.arrayOf", "kotlin.intArrayOf", "kotlin.byteArrayOf", "kotlin.longArrayOf",
     "kotlin.charArrayOf", "kotlin.booleanArrayOf", "kotlin.floatArrayOf", "kotlin.doubleArrayOf", "kotlin.shortArrayOf",
     "kotlin.collections.listOf", "kotlin.collections.mutableListOf", "kotlin.collections.arrayListOf", "kotlin.emptyArray",
     "kotlin.collections.emptyList")
@@ -174,7 +174,8 @@ private val sequenceOwners = setOf("kotlin.Array", "kotlin.IntArray", "kotlin.By
     "kotlin.collections.MutableCollection", "kotlin.enums.EnumEntries")
 
 private val scopeFunctions = setOf("kotlin.let", "kotlin.run", "kotlin.also", "kotlin.apply", "kotlin.with")
-private val pipelines = setOf("filter", "filterNot", "map", "mapIndexed", "forEach", "forEachIndexed",
+internal val materializedPipelines = setOf("filter", "filterNot", "map", "mapIndexed")
+private val pipelines = materializedPipelines + setOf("forEach", "forEachIndexed",
     "sum", "sumOf", "count", "any", "all", "none", "fold", "first", "last", "isNotEmpty", "isEmpty")
 private val rangeContains = setOf("kotlin.ranges.IntRange.contains", "kotlin.ranges.CharRange.contains",
     "kotlin.ranges.LongRange.contains", "kotlin.ranges.contains")
@@ -357,7 +358,7 @@ private fun Body.pipeline(node: IrCall, operation: String): Expression {
             body += Evaluate(transformed)
             return Block(prefix + plan.loop(body), UnitValue)
         }
-        "map", "mapIndexed", "filter", "filterNot" -> {
+        in materializedPipelines -> {
             val sequence = resultType as? SequenceType ?: source.fail(node, "expected a list result")
             allocates = true
             initial(NewSequence(sequence, IntegerLiteral(0), at), assigned = false)

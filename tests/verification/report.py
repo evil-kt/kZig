@@ -106,6 +106,14 @@ def collect(options):
     require(not normal["stress"] and stress["stress"], "expected the ordinary and stress lanes")
     for key in ("programs", "runtime_tests", "host", "zig"):
         require(normal[key] == stress[key], f"{key} differs across native lanes")
+    direct, direct_stress = [json.loads((BUILD / folder / "results.json").read_text())
+                             for folder in ("native-direct", "native-stress-direct")]
+    require(not direct["stress"] and direct_stress["stress"], "expected ordinary and stress driver runs")
+    for key in ("runtime_tests", "host", "zig"):
+        require(direct[key] == direct_stress[key] == normal[key], f"{key} differs across driver and source runs")
+    require(direct["programs"] == direct_stress["programs"], "inconsistent driver coverage")
+    for mode, programs in normal["programs"].items():
+        require(set(programs) <= set(direct["programs"][mode]), f"missing driver coverage for {mode}")
     hosted = rows(BUILD / "hosted/matrix.csv")
     require(len(hosted) == 6, "missing hosted build")
     targets = rows(BUILD / "targets/matrix.csv")
@@ -125,7 +133,8 @@ def collect(options):
     return dict(generated_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                 version=options.version, host=normal["host"], zig=normal["zig"],
                 jvm=host_counts(options.idea), zig_runtime=normal["runtime_tests"],
-                programs_per_lane=normal["programs"], native_lanes=["ordinary", "gc-stress"],
+                programs_per_lane=normal["programs"], driver_programs_per_lane=direct["programs"],
+                native_lanes=["ordinary", "gc-stress"],
                 differential_per_mode=diff_counts(), hosted=hosted, firmware=firmware_results(options.boot),
                 core=core_results(), core_firmware=firmware_results(options.boot, "platform-core"),
                 isolated_firmware=firmware_results(options.boot, "platform-isolated"),
@@ -134,6 +143,7 @@ def collect(options):
 
 def render(info):
     programs = sum(len(values) for values in info["programs_per_lane"].values()) * len(info["native_lanes"])
+    driver_programs = sum(map(len, info["driver_programs_per_lane"].values())) * len(info["native_lanes"])
     sdk = info["core"]
     coverage = sdk["coverage"]
     rows = [f'# kZig {info["version"]} 本地验收', '',
@@ -142,7 +152,8 @@ def render(info):
             f'| JVM 测试 | {sum(info["jvm"].values())} |',
             f'| Zig 运行时用例，按唯一用例计 | {sum(info["zig_runtime"].values())} |',
             f'| 目标配置，已编译并检查目标文件格式和架构 | {len(info["targets"])} |',
-            f'| 原生程序，常规与压力两轮，分别 Debug 和 ReleaseFast | {programs} |',
+            f'| 独立 Driver，常规与压力两轮，分别 Debug 和 ReleaseFast | {driver_programs} |',
+            f'| Zig 源码对照，常规与压力两轮，分别 Debug 和 ReleaseFast | {programs} |',
             f'| 与 Kotlin/JVM 逐行比对，每种模式 | {sum(info["differential_per_mode"].values()):,} |',
             f'| Core SDK 对照，每种模式 | {sdk["comparisons_per_mode"]:,} |',
             f'| Core SDK 绑定，按源位置和签名去重 | {coverage["linked"]:,} / {sdk["library"]["functions"]:,} |',

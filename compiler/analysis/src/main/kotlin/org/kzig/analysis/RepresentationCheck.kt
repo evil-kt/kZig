@@ -10,9 +10,41 @@ import org.kzig.ir.Function
  */
 internal class RepresentationCheck(private val program: Program) {
     private val targets = program.functions.associateBy { it.symbol }
+    private val origins = mutableMapOf<Field, MutableSet<KType?>>()
+    private val recoveries = mutableListOf<Pair<Function, Unpack>>()
 
-    fun run() {
+    fun run(): Program {
         for (fn in program.functions) Checker(fn).statements(fn.body)
+        val checked = mutableSetOf<String>()
+        for ((fn, cast) in recoveries) {
+            cast.provenReference = sourceType(cast.value) == cast.target
+            if (!cast.provenReference) checked += fn.symbol
+        }
+        if (checked.isEmpty()) return program
+        return program.copy(functions = program.functions.map {
+            if (it.symbol in checked) it.copy(mayFail = true) else it
+        })
+    }
+
+    /** Only exact producers are evidence. A mixed field, a mutable slot, an
+     * unchecked source or a nontrivial callee keeps the checked conversion.
+     * Explicit 'as' and 'as?' never enter this path. */
+    private fun sourceType(value: Expression): KType? = when (value) {
+        is Pack -> value.value.type
+        is GetField -> origins[value.field]?.singleOrNull()
+        is Call -> {
+            val target = targets.getValue(value.symbol)
+            val returned = (target.body.singleOrNull() as? Return)?.value as? Read
+            val index = target.parameters.indexOfFirst { it == returned?.slot }
+            if (index >= 0) sourceType(value.arguments[index]) else null
+        }
+        else -> null
+    }
+
+    private fun observe(field: Field, value: Expression) {
+        if (field.type is DynamicType && !field.mutable) {
+            origins.getOrPut(field) { mutableSetOf() }.add((value as? Pack)?.value?.type)
+        }
     }
 
     private inner class Checker(val function: Function) : Walker() {
@@ -38,11 +70,12 @@ internal class RepresentationCheck(private val program: Program) {
             invalid(at, operation, "incompatible target representations ${input.name} and ${target.name}, convert the value explicitly")
         }
 
-        private fun call(symbol: String, args: List<Expression>, at: SourceSpan, virtual: Boolean = false) {
+        private fun call(symbol: String, args: List<Expression>, at: SourceSpan, virtual: Boolean = false,
+                         logical: LogicalFunction? = null) {
             val fn = targets[symbol] ?: invalid(at, "call", "unresolved target $symbol")
             if (fn.parameters.size != args.size) invalid(at, symbol, "incorrect argument count")
             for ((i, param) in fn.parameters.withIndex()) {
-                if (!virtual || i > 0) assign(param.type, args[i], at, "$symbol argument ${param.name}")
+                if (!virtual || i > 0) assign(logical?.parameters?.get(i)?.type ?: param.type, args[i], at, "$symbol argument ${param.name}")
             }
         }
 
@@ -63,6 +96,7 @@ internal class RepresentationCheck(private val program: Program) {
                     assign(function.result, s.value, site, "return from ${function.symbol}")
                 }
                 is SetField -> {
+                    observe(s.field, s.value)
                     site = s.location
                     if ((s.receiver.type as? RecordType)?.fields?.contains(s.field) != true) {
                         invalid(site, "property write", "receiver does not own ${s.field.name}")
@@ -91,6 +125,7 @@ internal class RepresentationCheck(private val program: Program) {
                 is Construct -> {
                     if (e.type.fields.size != e.values.size) invalid(e.location, "construct ${e.type}", "incomplete storage")
                     e.type.fields.zip(e.values).forEach { (field, value) ->
+                        observe(field, value)
                         assign(field.type, value, e.location, "initialize ${e.type}.${field.name}")
                     }
                 }
@@ -99,12 +134,20 @@ internal class RepresentationCheck(private val program: Program) {
                 }
                 is Copy -> {
                     if (e.type.fields.size != e.values.size) invalid(site, "copy", "incomplete fields")
-                    e.values.forEachIndexed { i, value -> value?.let { assign(e.type.fields[i].type, it, site, "copy") } }
+                    e.values.forEachIndexed { i, value -> if (value != null) {
+                        observe(e.type.fields[i], value)
+                        assign(e.type.fields[i].type, value, site, "copy")
+                    } }
                 }
-                is Call -> call(e.symbol, e.arguments, e.location)
+                is Unpack -> if (e.implicitReference) recoveries += function to e
+                is Call -> call(e.symbol, e.arguments, e.location, logical = e.logical)
                 is VirtualCall -> e.targets.values.forEach { call(it, e.args, e.location, virtual = true) }
-                is Address -> if (!e.storage.stable() || e.storage.type != e.type.value) {
-                    invalid(e.location, "borrow", "target has no compatible address")
+                is Address -> when {
+                    e.storage.projected() ->
+                        invalid(e.location, "borrow", "@Inline projection has no address, borrow a stored field or copy into a variable first")
+                    !e.storage.stable() || e.storage.type != e.type.value ->
+                        invalid(e.location, "borrow", "target has no compatible address")
+                    else -> Unit
                 }
                 is Deref -> if ((e.reference.type as? RefType)?.value != e.type) invalid(site, "read", "Ref target differs")
                 is Choice -> e.arms.forEach { (condition, value) ->

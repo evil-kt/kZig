@@ -91,7 +91,9 @@ abstract class KZigCompile @Inject constructor(private val workers: WorkerExecut
     fun generate() {
         val config = options.get()
         val modules = config.modules.associate { it.name to it.directory.get().asFile.absolutePath }
-        val queue = workers.classLoaderIsolation()
+        // Each classloader-isolated build loads K2 into the Gradle daemon
+        // again. Keep compiler classes out of the consumer daemon's metaspace.
+        val queue = workers.processIsolation {}
         queue.submit(CompileAction::class.java) {
             it.source.set(config.sourceDirectory)
             it.modules.set(modules)

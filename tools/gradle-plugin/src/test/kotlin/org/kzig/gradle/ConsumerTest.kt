@@ -87,7 +87,7 @@ class ConsumerTest {
         val lib = project.resolve("lib/Value.kt")
         main.parentFile.mkdirs()
         lib.parentFile.mkdirs()
-        main.writeText("import kzig.CExport\n@CExport fun answer(x: Int) = lib.compute(x)")
+        main.writeText("import kzig.*\n@NoThrow @NoBlock @NoShared @CExport fun answer(x: Int) = lib.compute(x)")
         lib.writeText("package lib\nfun compute(x: Int) = x + 2")
 
         fun runner() = consumer(project, "assemble", "--stacktrace")
@@ -118,6 +118,19 @@ class ConsumerTest {
         assertEquals(TaskOutcome.SUCCESS, runner().build().task(":compileKZig")?.outcome)
         val good = zig.readText()
         assertContains(good, "@as(i32, 3)")
+        val goodIndex = index.readText()
+        val header = output.resolve("demo.h")
+        val goodHeader = header.readText()
+        for (constraint in listOf("NoThrow", "NoBlock", "NoShared")) assertContains(goodIndex, constraint)
+        // A dependency edit can invalidate a caller's constraint without
+        // changing its signature. Keep the last successful outputs together.
+        lib.writeText("package lib\nfun compute(x: Int) = 42 / x")
+        val rejected = runner().buildAndFail()
+        assertContains(rejected.output, "violated @NoThrow on answer")
+        assertContains(rejected.output, "answer -> lib.compute -> integer divide")
+        assertEquals(good, zig.readText())
+        assertEquals(goodHeader, header.readText())
+        assertEquals(goodIndex, index.readText())
         lib.writeText("package lib\ninternal fun compute(x: Int) = x + 3")
         val failure = runner().buildAndFail()
         assertContains(failure.output, "cannot access internal")

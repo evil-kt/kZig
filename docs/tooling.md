@@ -31,7 +31,9 @@ kzig {
 }
 ```
 
-将 `includeBuild` 的值改成仓库相对路径。未使用源依赖时可以省略 `dependency`。`compileKZig` 的默认源目录为 `src/main/kzig`，默认文件名为 `main.zig`。`assemble` 依赖该任务。输出位于 `build/generated/kzig`。Gradle 任务通过隔离的 worker 调用 driver，CLI 和 worker 使用同一个源码读取和发布实现。目标源码生成不需要安装 Zig。
+将 `includeBuild` 的值改成仓库相对路径。未使用源依赖时可以省略 `dependency`。`compileKZig` 的默认源目录为 `src/main/kzig`，默认文件名为 `main.zig`。`assemble` 依赖该任务。输出位于 `build/generated/kzig`。目标源码生成不需要安装 Zig。
+
+Gradle 任务在独立的 worker 进程中运行编译器，避免连续构建时反复把 K2 类加载到 Gradle 守护进程的元空间。代价是启动编译进程的时间。CLI 和 worker 共用源码读取和发布实现。依赖模块的修改触发[函数约束](effects.md)错误时，本次构建失败，上一轮成功的 Zig、C 头文件和分析索引保持一致。
 
 | Gradle 选项 | 对应语义 |
 |---|---|
@@ -92,7 +94,23 @@ kzig {
 
 `*.kzig.json` 使用模式 1，包含目标、源文件相对路径、归一化内容的 SHA-256、提示位置、类型布局、函数摘要和运行时能力。读取器只接受与当前文档路径及内容匹配的记录。若索引损坏、当前文件已编辑或同一份源文件匹配多个冲突的最终程序，提示会隐藏。插件缓存已解析的提示和源码摘要，最多 32 个索引，按索引文件长度合计不超过 16 MiB。这个上限不代表 JVM 对象的实际占用。缓存不保留源文件正文、编辑器或 PSI。文件身份、修改时间、长度变化或收到匹配的 IDEA 文件事件时重新读取索引。收到事件后只请求重新分析对应目录下已打开的本地 Kotlin 文件。
 
+`runtimeTypes` 和 `interfaceIds` 给出本次编译的具体类型编号和接口编号。身份类的 `records[].objectLayout` 记录含头大小、对齐、数据起点、监视器位置和相对于对象起点的候选扫描偏移。原有的 `records[].size`、`fields` 和 `scan` 继续描述数据区。详见[单字引用与对象布局](types.md#object-header)。
+
+每个函数的 `effects` 记录分配、可能传出的异常、显式等待、共享访问及无法验证的外部调用。`constraints` 保存函数自身及接口继承的限制。`requiresNonGc`、`requiresNonShared` 和 `requiresNonRoot` 保存留给调用者验证的条件。这些信息也会出现在效果提示的详情中。字段含义和调用示例见[函数效果与编译期约束](effects.md)。
+
 ### 依赖变更与索引有效期
+
+部分特化在整函数分组后按需执行。`--dump-analysis` 中的 `region selection` 行和按需索引中的 `regionSelection` 显示筛选统计及跳过原因。需要比较全部模板时显式加上 `--analyze-regions`。`--profile-regions` 可以在不改变筛选模式的情况下测量按需分析。见[筛选条件与基准](demand-regions.md)。
+
+`--partial-specialization` 启用纯标量区域提取，默认关闭。`--dump-analysis` 输出实际提取的辅助函数、区域号和调用者数量，`--emit-index` 中的 `extractedRegions` 记录对应的源位置和输入输出类型。见[部分特化](partial-specialization.md)。
+
+`--analyze-regions` 配合 `--emit-index` 输出 `specializationRegions`，配合 `--dump-analysis` 输出区域输入、输出、依赖与估算。`--profile-regions` 单独计量区域分析耗时和线程分配量。详见[区域识别与成本估算](specialization-regions.md)。
+
+`genericIR` 记录用户泛型在可达性过滤前的签名数、实际生成的函数体数和省去的实例化次数。`--dump-analysis` 中对应 `generic IR` 行。`functions[].symbol` 保留逻辑签名符号，`functions[].implementation` 指向最终实现。见[逻辑函数与物理函数](physical-functions.md)。
+
+`genericDependencies` 按泛型声明记录直接、组合和转发依赖，并将具体的字段偏移、表示和调用目标关联到原始位置。`--dump-analysis` 可读出追踪结果，`--profile-generics` 单独测量耗时和线程分配量。字段定义和复跑方法见[泛型参数依赖追踪](generic-dependencies.md)。
+
+布局提示中的字段使用实际物理路径，例如 `b.a.x`。`inlineDepths` 保存显式展平深度，默认递归用 `Int.MAX_VALUE` 表示。`generics` 记录各声明的边界和观测区间，`genericUses` 关联具体实参及使用位置，`functions[].implementation` 给出共享后实际发出的函数符号。详见[泛型边界和实现复用](layout-specialization.md)。
 
 CLI 和 Gradle 在写入 `build/generated/kzig` 时，会为该模块目录下的源码附加 `projectPath`。它相对模块目录，完整拷贝工程后不需要重写。项目之外的源码和其他输出目录保留原先的模块逻辑路径。编译期符号、布局和 KLIB 单元仍按原先的逻辑路径处理。Gradle 的构建缓存键及 KLIB 输出验证记录会区分项目内的目录变更。
 

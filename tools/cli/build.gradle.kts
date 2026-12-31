@@ -11,7 +11,20 @@ application {
 }
 
 distributions {
-    main { distributionBaseName.set("kzig") }
+    main {
+        distributionBaseName.set("kzig")
+        contents {
+            from(rootProject.file("tools/native/prepare.py")) { into("share/kzig/ast") }
+            from(rootProject.file("tools/native/driver")) {
+                include("*.zig")
+                into("share/kzig/ast/driver")
+            }
+            from(rootProject.file("compiler/backend/zig/src/main/zig")) {
+                include("*.zig")
+                into("share/kzig/ast")
+            }
+        }
+    }
 }
 
 tasks.test {

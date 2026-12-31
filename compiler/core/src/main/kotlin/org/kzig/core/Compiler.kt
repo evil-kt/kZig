@@ -15,7 +15,19 @@ data class CompilerOptions(
     val dumpSdk: Boolean = false,
     /** Explicit override for a trusted, locally built Core library. */
     val coreLibrary: String? = null,
-)
+    /** Observational only. Disabling it must never change code generation or diagnostics. */
+    val trackGenericDependencies: Boolean = true,
+    val profileGenerics: Boolean = false,
+    val analyzeRegions: Boolean = false,
+    val profileRegions: Boolean = false,
+    val partialSpecialization: Boolean = false,
+    val zigBackend: ZigBackend = ZigBackend.SOURCE,
+) {
+    /** Retain the historical default name for callers which only select the backend. */
+    val outputStem: String get() = outputName.substringBeforeLast('.')
+}
+
+enum class ZigBackend { SOURCE, AST, DIRECT }
 
 enum class Sdk {
     NONE, CORE, STD;

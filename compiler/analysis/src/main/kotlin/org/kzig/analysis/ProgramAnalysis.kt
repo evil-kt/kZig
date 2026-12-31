@@ -4,9 +4,12 @@ import org.kzig.core.*
 import org.kzig.ir.*
 
 /** This stage has no K2 dependency. Its input is owned by a single compilation. */
-fun analyze(program: Program, options: CompilerOptions): Program {
-    RepresentationCheck(program).run()
-    val records = LayoutPlanner().plan(program.records, options.defaultCStruct)
+fun analyze(program: Program, options: CompilerOptions, prepared: FunctionPlanner? = null): Program {
+    val grouping = prepared ?: FunctionPlanner(options.defaultCStruct)
+    val planner = grouping.layouts
+    val records = if (prepared == null) planner.plan(program.records, options.defaultCStruct) else program.records
+    val summaries = prepared?.summaries ?: planner.validateArguments(program.genericUses)
+    val verified = RepresentationCheck(program.copy(genericSummaries = summaries)).run()
     for (signature in program.functions) {
         if (signature.entry || signature.linkage == Linkage.INTERNAL) continue
         for (slot in signature.parameters) {
@@ -19,13 +22,14 @@ fun analyze(program: Program, options: CompilerOptions): Program {
         }
         requireC(signature.result, signature.location)
     }
-    val checked = EffectAnalyzer(program.copy(records = records)).analyze()
+    val checked = EffectAnalyzer(verified.copy(records = records)).analyze()
     checkTasks(checked)
     Lifetimes(checked).check()
     checkPermissions(checked)
     val profile = options.profile
     val placed = if (profile.optimizeTemporaries && !profile.gcStress) Placement(checked).optimize() else checked
-    return Capabilities(placed, profile).select()
+    val selected = Capabilities(placed, profile).select().planProjectedMethods()
+    return Specializations(selected, grouping).select(options.dumpAnalysis || options.emitIndex)
 }
 
 private fun requireC(type: KType, at: SourceSpan, parameter: Boolean = false) {

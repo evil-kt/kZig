@@ -49,7 +49,7 @@ const kzt_Input = struct {
 
 var kzt_stdin = kzt_Input{};
 
-fn kzt_readLine(allocator: kzt_std.mem.Allocator) !?kzt_Text {
+pub fn kzt_readLine(allocator: kzt_std.mem.Allocator) !?kzt_Text {
     var bytes: kzt_std.ArrayList(u8) = .empty;
     defer bytes.deinit(kzt_io_allocator);
     if (!try kzt_stdin.next(&bytes)) return null;

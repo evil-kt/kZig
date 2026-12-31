@@ -4,7 +4,7 @@ import kzig.CExport
 
 class Player(val hp: Int)
 class Team(val points: Int)
-class Holder<T>(val value: T)
+class Holder<@kzig.AllowAnyBound T>(val value: T)
 
 interface Score { fun score(): Int }
 data class Number(var n: Int) : Score {
@@ -17,11 +17,11 @@ class PlayerScore(val p: Player) : Score {
     override fun score() = p.hp
 }
 
-fun <T> id(x: T): T = x
+fun <@kzig.AllowAnyBound T> id(x: T): T = x
 fun sum(score: Score) = score.score()
 fun choose(n: Int): Score = if (n > 0) Number(n) else XY(1, 2)
 fun read(x: Any): Int = if (x is Number) x.n else 0
-inline fun <reified T> matches(x: Any): Boolean = x is T
+inline fun <@kzig.AllowAnyBound reified T> matches(x: Any): Boolean = x is T
 
 @CExport
 fun polymorphic(n: Int): Int {
