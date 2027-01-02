@@ -58,7 +58,7 @@ def compile_source(name, source, target, selection, cpu=None, core=None):
                  "--emit-index", "--emit-header", "-o", code)
     if fixed:
         expected = ("kotlin.countOneBits", "kotlin.collections.copyOf", "kotlin.collections.filter",
-                    "kotlin.text.substring", "kotlin.text.lowercaseChar", "isolated:", "arena:")
+                    "kotlin.text.substring", "kotlin.text.lowercaseChar", "zig.utf16.range", "isolated:", "arena:")
         check(all(x in report for x in expected) and "local-gc:" not in report, report)
         generated = code.read_text()
         if DIRECT:

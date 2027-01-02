@@ -70,18 +70,28 @@ fun indexRelative(path: Path, indexDirectory: Path?): String? {
     }
 }
 
-fun readSources(roots: List<Path>, module: String, indexDirectory: Path? = null): List<SourceInput> {
+private val generatedImport = Regex("kzig_import_[a-f0-9]{64}\\.zig")
+
+fun readSources(
+    roots: List<Path>, module: String, indexDirectory: Path? = null, output: Path? = null,
+): List<SourceInput> {
     val files = roots.flatMap { root ->
         when {
             root.isDirectory() -> Files.walk(root).use { paths ->
-                paths.filter { it.extension == "kt" && it.isRegularFile() }
-                    .map { it to it.relativeTo(root).invariantSeparatorsPathString }.toList()
+                paths.filter { file ->
+                    (file.extension == "kt" || file.extension == "zig" && !generatedImport.matches(file.name)) &&
+                        file.isRegularFile()
+                }.map { it to it.relativeTo(root).invariantSeparatorsPathString }.toList()
             }
             root.isRegularFile() -> listOf(root to root.name)
             else -> throw IOException("cannot read source file '$root'")
         }
     }
-    if (files.isEmpty()) throw IOException("no Kotlin sources for module '$module' in $roots")
+    if (files.isEmpty()) throw IOException("no Kotlin or Zig sources for module '$module' in $roots")
+    if (output != null && output.extension == "zig" && output.exists() &&
+        files.any { (path, _) -> path.extension == "zig" && Files.isSameFile(path, output) }) {
+        throw IOException("output would replace a Zig source '$output', choose a separate output directory")
+    }
     val counts = files.groupingBy { it.second }.eachCount()
     return files.map { (path, relative) ->
         val name = if (counts.getValue(relative) > 1) {

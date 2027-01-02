@@ -24,6 +24,10 @@ class RecordType(
     val bounds: StorageBounds = StorageBounds(),
     val arguments: List<KType> = emptyList(),
 ) : KType {
+    /** Non-null only for types created from verified Zig headers. */
+    var zigDeclaration: org.kzig.core.ZigDeclaration? = null
+    /** Keep restricted constructors and backing fields behind Kotlin accessors. */
+    var opaqueZigExport = false
     val enumeration: Boolean get() = enumNames.isNotEmpty()
     val fields = mutableListOf<Field>()
     val dataFields: List<Field> get() = fields.filter { it.primary }
@@ -135,6 +139,10 @@ data class OptionalType(val payload: KType) : KType {
     override val name = "Optional_${payload.name}"
     override fun toString() = "$payload?"
 }
+
+/** Zig evaluates named discriminants, including expressions and implicit
+ * values. Kotlin retains the exact signedness and width of the backing word. */
+data class ZigEnumTag(val owner: RecordType, val member: String)
 
 data object TextType : KType { override val name = "STRING" }
 enum class TextOp(val allocates: Boolean = true) {

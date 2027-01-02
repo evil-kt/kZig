@@ -82,6 +82,23 @@ def main():
                 print("PASS direct Windows console link", target)
         if list(out.glob("*.lib")) or list(out.glob("*.def")):
             raise AssertionError("temporary import library or definition was published")
+        chain = out / "uncaught"
+        execute(KZIG, "build-exe", ROOT / "tests/sdk/Uncaught.kt", "--sdk=std",
+                "--gc-stress", "--stack-traces", "-O", "ReleaseSmall", "-o", chain)
+        report = execute(chain, "7", fail=True).stderr.decode()
+        if (report.count("Caused by: ") != 2 or "Uncaught.kt:" not in report or "_Ranges.kt:" not in report or
+                not 0 <= report.find("19 (AssertionError) — outer") <
+                report.find("5 (IllegalStateException) — middle") <
+                report.find("4 (IllegalArgumentException) — Cannot coerce")):
+            raise AssertionError(report[:800])
+        print("PASS uncaught chain, including SDK cause after GC and arena teardown")
+        boundary = out / "boundary"
+        execute(KZIG, "build-obj", ROOT / "tests/sdk/ExceptionBoundary.kt", "--sdk=core",
+                "--no-gc", "--single-threaded", "--emit-header", "-o", boundary.with_suffix(".o"))
+        execute(CC, "-std=c11", "-I", out, ROOT / "tests/sdk/exception_boundary.c",
+                boundary.with_suffix(".o"), "-o", boundary)
+        execute(boundary)
+        print("PASS isolated cause without GC, C assertion error and thread-local error reset")
         if any(f.suffix in (".zig", ".kzast", ".kza") and f != invalid for f in out.iterdir()):
             raise AssertionError("unrequested source or intermediate file")
         print("PASS hosted program with no published intermediate files")

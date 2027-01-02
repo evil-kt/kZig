@@ -83,7 +83,7 @@ def core_results():
     info = json.loads((folder / "results.json").read_text())
     fingerprint = info["library"]["sha256"]
     require(info["modes"] == ["Debug", "ReleaseFast"], "missing Core mode")
-    for name in ("managed","arena","strict","numbers","unsigned","arrays","extrema","characters","edges","collections","factories","text","overloads","abi","diagnostics","search","limits","hosted_sdk"):
+    for name in ("managed","arena","strict","numbers","unsigned","arrays","extrema","characters","edges","collections","factories","text","overloads","abi","diagnostics","exceptions","search","limits","hosted_sdk"):
         require(info[name]["comparisons_per_mode"] > 0, "missing Core validation for " + name)
     for path in (ROOT / "sdk/core/build/sdk/core.klib", folder / "rebuilt.klib", folder / "from-sources.klib"):
         require(digest(path) == fingerprint, f"Core library changed during verification: {path}")

@@ -14,6 +14,11 @@ internal class AstBody(
     val projectedReceiver = view?.bind(fn.parameters.first())
     val flow = ControlFlow(this, fn)
     val managed = program.localGc && (fn.symbol in program.allocatorUsers || program.effects[fn.symbol]?.maySuspend == true)
+    private val captures = fn.captures.mapIndexed { i, slot ->
+        val env = if (fn.persistentCallback) id("kzt_environment") else closure(fn.symbol).call("get")
+        val field = env.dot("p$i")
+        slot to if (!fn.persistentCallback || slot.closureCell) field.deref() else field
+    }.toMap()
     private val delayed = mutableMapOf<Slot, Int>()
     private val uninitialized = mutableMapOf<Slot, String>()
     private val frame = id("kzt_frame")
@@ -169,6 +174,11 @@ internal class AstBody(
         val binding = name(slot.name)
         val type = ty(slot.type)
         when {
+            slot.closureCell -> {
+                add(letZ(binding, flow.allocate(id("kzt_Managed").call("cell", type, initial))))
+                addAll(protect(binding))
+                return
+            }
             slot.promoted && s.initializer == null -> {
                 val flag = temp()
                 uninitialized[slot] = flag
@@ -214,13 +224,16 @@ internal class AstBody(
 
     private fun taskSlot(slot: Slot) = id("kzt_self").dot(taskSlots.getValue(slot))
     fun expression(e: Expression): Z = when (e) {
+        is Projected -> projected(e)
+        is Read if e.slot in captures -> captures.getValue(e.slot)
         is Read if e.slot in taskSlots -> taskSlot(e.slot).present()
         is Read -> e.fieldLocation(projectedReceiver)?.let(::readLocation) ?: id(name(e.slot.name)).let {
-            if (e.slot.alias != null || e.slot.promoted || e.slot.receiver && e.slot.written) it.deref() else it
+            if (e.slot.alias != null || e.slot.promoted || e.slot.closureCell || e.slot.receiver && e.slot.written) it.deref() else it
         }
         is IntegerLiteral -> cast("i32", num(e.value))
         is BooleanLiteral -> bool(e.value)
         is Literal -> when (val v = e.value) {
+            is ZigEnumTag -> invoke("@backingInt", nativeType(v.owner).dot(name(v.member)))
             is String -> Prefix("comptime", id("kzt_Text").call("from", utf16(v))).group()
             is Float -> cast("f32", invoke("@bitCast", cast("u32", number("0x" + v.toRawBits().toUInt().toString(16)))))
             is Double -> cast("f64", invoke("@bitCast", cast("u64", number("0x" + v.toRawBits().toULong().toString(16)))))
@@ -280,6 +293,9 @@ internal class AstBody(
         is VirtualCall -> virtualCall(e)
         is NewException -> exception(e)
         is ExceptionMessage -> message(e)
+        is ExceptionCause -> invoke("kzt_cause", expression(e.throwable))
+        is ExceptionView -> expression(e.throwable)
+        is ExceptionName -> exceptionName(e)
         is Raise -> flow.fail(flow.note(expression(e.throwable), e.location, true))
         is Try -> flow.attempt(e)
         is Region -> region(e)

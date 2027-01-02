@@ -98,6 +98,12 @@ internal fun AstBody.pointer(ref: Expression, replacing: Boolean = false): Z {
 
 internal fun AstBody.directCall(e: Call): Z {
     val target = program.bySymbol.getValue(e.symbol)
+    target.zigImport?.let { zig ->
+        if (zig.projected) return nativeCall(e, target)
+        if (zig.hasStorage || zig.fallible || zig.typeCount > 0 || zig.parameters.any { it.comptime } ||
+            target.result is RecordType || target.parameters.any { it.type is RecordType })
+            return zigCall(e, target, zig)
+    }
     if (target.member && target.parameters.first().written) {
         val self = temp()
         val label = temp()
@@ -110,7 +116,7 @@ internal fun AstBody.directCall(e: Call): Z {
         }
         return if (loc != null) container(loc, invoke) else atLocation(receiver, use = invoke)
     }
-    val stage = target.linkage == Linkage.EXTERNAL &&
+    val stage = target.linkage.imported &&
         (program.sharedGc && !target.isolated || target.parameters.any { it.cBuffer })
     return ordered(e.arguments, stage && e.arguments.isNotEmpty()) { call(e.symbol, it, e.location, logical = e.logical) }
 }
@@ -146,8 +152,10 @@ internal fun AstBody.call(symbol: String, args: List<Z>, site: SourceSpan, view:
             else -> listOf(value)
         }
     }
-    val code = Invoke(name(callee), context + values)
-    if (program.sharedGc && target.linkage == Linkage.EXTERNAL && !target.isolated) {
+    val code = target.zigImport?.let { zig ->
+        Invoke(invoke("@import", string(zig.file)).dot(name(zig.member)), values)
+    } ?: Invoke(name(callee), context + values)
+    if (program.sharedGc && target.linkage.imported && !target.isolated) {
         val paused = temp()
         setup += letZ(paused, id("kzt_Pause").call("begin", bool(false)))
         setup += defer(id(paused).call("end"))

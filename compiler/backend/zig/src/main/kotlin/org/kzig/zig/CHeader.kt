@@ -18,7 +18,13 @@ class CHeader {
             lines += "typedef struct ${record.name} {"
             for (field in record.fields) {
                 requireIdentifier(field.name, field.source)
-                lines += "    ${cType(field.type)} ${field.name};"
+                var element = field.type
+                var suffix = ""
+                while (element is ZigNative && element.kind == NativeKind.ARRAY) {
+                    suffix += "[${element.number}]"
+                    element = element.element
+                }
+                lines += "    ${cType(element)} ${field.name}$suffix;"
             }
             lines += "} ${record.name};"
             lines += ""
@@ -37,7 +43,7 @@ class CHeader {
             lines += "uint32_t kzig_trace_column(uint32_t i);"
         }
         for (function in program.functions) {
-            if (function.linkage == Linkage.INTERNAL || function.entry) continue
+            if (!function.linkage.cAbi || function.entry) continue
             val where = function.location
             if (function.symbol in cKeywords) throw CompilationError(
                 Diagnostic(Stage.CODEGEN, "'${function.symbol}' is reserved in C", where),
@@ -79,6 +85,11 @@ class CHeader {
     }
 
     private fun cType(type: KType): String = when (type) {
+        is ZigNative -> if (type.kind == NativeKind.OPAQUE) "void" else {
+            val p = requireNotNull(type.pointer)
+            val qualifier = (if (p.readOnly) "const " else "") + (if (p.volatile) "volatile " else "")
+            cType(type.element) + " " + qualifier + "*"
+        }
         is RefType -> "${cType(type.value)} *"
         TextType, is SequenceType, is DynamicType, is ExceptionType, is OptionalType -> error("managed container cannot be exported")
         is RecordType -> type.name

@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.name.FqName
 import org.kzig.core.*
+import org.kzig.frontend.coreZigHeaders
 import org.kzig.frontend.cache.KlibAdapter
 import java.io.File
 import java.nio.file.Files
@@ -23,7 +24,8 @@ import java.nio.file.StandardCopyOption.*
  * session never receives a friend path or permission to declare kotlin.*. */
 object StdlibCompiler {
     fun build(directory: Path? = null): CoreLibrary {
-        val inputs = if (directory == null) CoreLibrary.load().inputs else readSources(directory)
+        val sources = if (directory == null) CoreLibrary.load().inputs else readSources(directory)
+        val inputs = (sources + coreZigHeaders.keys.associateBy { it.path }).toSortedMap()
         return inScratch { scratch ->
             val root = scratch.resolve("src")
             val paths = inputs.map { (relative, source) ->
@@ -97,7 +99,8 @@ object StdlibCompiler {
         override fun executePhase(input: WebFir2IrPipelineArtifact): WebFir2IrPipelineArtifact {
             for (file in input.result.irModuleFragment.files) {
                 val original = file.packageFqName.asString()
-                if (original != "kotlin" && !original.startsWith("kotlin.")) invalidSdk("invalid Core package '$original'")
+                if (original != "kotlin" && !original.startsWith("kotlin.") && coreZigHeaders.values.none { it.pkg == original })
+                    invalidSdk("invalid Core package '$original'")
                 count += file.declarations.count { it is IrSimpleFunction && !it.isExternal || it is IrProperty && !it.isConst }
                 file.packageFqName = FqName(CORE_PREFIX + original)
             }

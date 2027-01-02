@@ -30,10 +30,16 @@ internal class Lifetimes(private val program: Program) {
         }
     }
     fun check() {
-        for (fn in program.functions) Checker(fn).check()
+        val exports = program.kotlinEntries
+        for (fn in program.functions) {
+            Checker(fn, sharedEntry = fn.persistentCallback).check()
+            // A Kotlin function can also be reached normally, with a private
+            // allocator. Validate the second calling context independently.
+            if (fn.symbol in exports && (fn.hasZigHandles() || fn.symbol in program.allocatorArguments)) Checker(fn, sharedEntry = true).check()
+        }
     }
 
-    private inner class Checker(private val fn: Function) {
+    private inner class Checker(private val fn: Function, private val sharedEntry: Boolean) {
         private val locations = mutableMapOf<Slot, Owner>()
         private val contents = mutableMapOf<Slot, Roots>()
         private val edges = mutableMapOf<Owner, MutableSet<Owner>>()
@@ -46,19 +52,19 @@ internal class Lifetimes(private val program: Program) {
         private var returning: MutableSet<Owner>? = null
         private var loopDepth = 0
         private var strict = false
-        private var allocation = Space.CALLER
+        private var allocation = if (sharedEntry) Space.GLOBAL else Space.CALLER
         private var region: SourceSpan? = null
         private var site = fn.location
 
         fun check() {
-            for (slot in fn.parameters) {
+            for (slot in fn.parameters + fn.captures) {
                 val owner = when ((slot.type as? RefType)?.kind) {
                     RefKind.SELF_HOST -> if (fn.linkage == Linkage.EXPORT) Space.ATTACHED else Space.SELF
                     RefKind.GLOBAL -> Space.GLOBAL
-                    else -> Space.CALLER
+                    else -> if (sharedEntry) Space.GLOBAL else Space.CALLER
                 }
                 val source = slot.source ?: fn.location
-                locations[slot] = Owner(0, Space.CALLER, source)
+                locations[slot] = Owner(0, if (sharedEntry && slot in fn.captures) Space.GLOBAL else Space.CALLER, source)
                 contents[slot] = if (slot.type.tracked()) setOf(Owner(0, owner, source)) else emptySet()
             }
             visit(fn.body)
@@ -235,6 +241,8 @@ internal class Lifetimes(private val program: Program) {
                     site = statement.location
                     val roots = closure(expression(statement.value))
                     if (roots.any { it in released }) fail("return contains explicitly released storage", site, roots)
+                    if (sharedEntry && fn.result.zigHandle() && roots.any { it.space != Space.GLOBAL })
+                        fail("a Zig handle cannot publish private storage", site, roots)
                     returning?.addAll(roots)
                     if (roots.any { it.depth > 0 }) {
                         fail("arena reference escapes through return, use complete and copy the result", site, roots)
@@ -340,7 +348,10 @@ internal class Lifetimes(private val program: Program) {
                 fail("unsafe arena call ${path.joinToString(" -> ")}, move it outside the region", at,
                     path = path.map { targets.getValue(it).location })
             }
-            for (index in effects.reads) read(args[index], at)
+            for (index in effects.reads) {
+                val borrowed = if (target.zigImport?.transfers != null) closure(args[index]) else args[index]
+                read(borrowed, at)
+            }
             for (index in effects.replaces) if (args[index].any { it.manual }) {
                 fail("cannot replace a manually owned identity via $symbol", at, args[index])
             }
@@ -372,8 +383,9 @@ internal class Lifetimes(private val program: Program) {
             for (edge in effects.allocationStores) {
                 store(args[edge.destination], setOf(origin(edge.scope)), at)
             }
-            val result = effects.returns.flatMapTo(mutableSetOf()) { args[it] }
-            val children = effects.retainedByResult.flatMapTo(mutableSetOf()) { args[it] }
+            fun returned(index: Int) = if (target.zigImport?.transfers != null) closure(args[index]) else args[index]
+            val result = effects.returns.flatMapTo(mutableSetOf(), ::returned)
+            val children = effects.retainedByResult.flatMapTo(mutableSetOf(), ::returned)
             if (effects.resultScopes.isEmpty()) result.addAll(children)
             if (target.result.tracked()) for (scope in effects.resultScopes) {
                 val owner = origin(scope)
@@ -458,9 +470,13 @@ internal class Lifetimes(private val program: Program) {
                     emptySet()
                 }
                 is NewException -> {
+                    val message = value.message?.let(::expression).orEmpty()
                     value.format?.values?.forEach { expression(it) }
-                    value.message?.let(::expression).orEmpty()
+                    value.cause?.let { message + allocated(it.location, expression(it.value)) } ?: message
                 }
+                is ExceptionCause -> expression(value.throwable).also { read(it, site) }
+                is ExceptionView -> expression(value.throwable)
+                is ExceptionName -> { expression(value.throwable); emptySet() }
                 is ExceptionMessage -> expression(value.throwable).let { original ->
                     value.materializeAt?.let { original + allocated(it) } ?: original
                 }
@@ -578,6 +594,7 @@ internal class Lifetimes(private val program: Program) {
                 is Convert -> expression(value.value)
                 is Unary -> expression(value.value)
                 is MachineCall -> { value.args.forEach(::expression); emptySet() }
+                is Projected -> { value.args.forEach { read(expression(it), value.location) }; emptySet() }
                 is Equal -> (expression(value.left) + expression(value.right)).also {
                     if (value.left.type is DynamicType && value.readsStorage(program)) read(it, site)
                 }

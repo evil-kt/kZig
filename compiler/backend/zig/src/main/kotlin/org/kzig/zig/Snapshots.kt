@@ -46,6 +46,7 @@ internal fun Program.snapshotHelpers(): List<Z> = buildList {
                     else -> error("invalid snapshot target $t")
                 }
                 lines += ZIf(input.dot("bits").eq(num(0)), ret(tag("none")))
+                lines += ZIf(plan.dot("reuse_shared").op("and", input.call("domain").eq(tag("shared"))), ret(input))
                 lines += ZIf(plan.call("previous", input.call("addressOf")), ret(id("known")), capture = "known")
                 if (t is RecordType) {
                     lines += letZ("result", invoke("kzt_object", target, dest, id("undefined")).tried())

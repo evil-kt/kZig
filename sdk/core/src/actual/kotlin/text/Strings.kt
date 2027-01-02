@@ -1,9 +1,7 @@
 package kotlin.text
 
-internal external fun kzFromChars(array: CharArray, start: Int, size: Int): String
-
 internal actual fun unsafeStringFromCharArray(array: CharArray, start: Int, size: Int): String =
-    kzFromChars(array, start, size)
+    zig.utf16.range(array, start, size)
 
 internal fun toCharArray(
     source: String, destination: CharArray, destinationOffset: Int, startIndex: Int, size: Int,

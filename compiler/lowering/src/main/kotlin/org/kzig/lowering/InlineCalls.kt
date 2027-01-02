@@ -52,11 +52,29 @@ internal class InlineCalls(private val body: Body) {
     private class Result(val owner: IrSimpleFunction, val slot: Slot, val id: Int)
     private val results = ArrayDeque<Result>()
     private var nextResult = 0
+    private val constructorExits = mutableMapOf<IrConstructor, Int>()
+
+    fun constructorBody(ctor: IrConstructor, items: List<IrStatement>): List<Statement> {
+        try {
+            val statements = items.flatMap(body::statement)
+            val id = constructorExits[ctor] ?: return statements
+            return listOf(Evaluate(Block(statements, UnitValue, inlineTarget = id)))
+        } finally {
+            constructorExits.remove(ctor)
+        }
+    }
 
     // Bind an early return to the lexical expansion, even inside a nested
     // callback. The slot is a normal IR local so the lifetime, permission and
     // GC passes see every write, including a return crossing a finally block.
     fun localReturn(node: IrReturn): Expression {
+        val ctor = node.returnTargetSymbol.owner as? IrConstructor
+        if (ctor != null && ctor in body.expandingConstructors) {
+            val id = constructorExits.getOrPut(ctor) { nextResult++ }
+            val value = body.expression(node.value)
+            val exit = Exit(Jump.Inline(id))
+            return if (value == UnitValue) exit else Block(listOf(Evaluate(value)), exit)
+        }
         val target = results.lastOrNull { it.owner.symbol == node.returnTargetSymbol }
             ?: body.source.fail(node, "unsupported non-local return")
         val slot = target.slot
@@ -67,12 +85,21 @@ internal class InlineCalls(private val body: Body) {
         return Block(listOf(Assign(slot, value, body.source.at(node))), Exit(Jump.Inline(target.id)))
     }
 
-    private fun expand(owner: IrSimpleFunction, items: List<IrStatement>, type: KType): Expression {
+    private fun expand(owner: IrSimpleFunction, items: List<IrStatement>, type: KType, concreteTail: Boolean = false): Expression {
         val at = body.source.at(owner)
         val slot = Slot(unique("kzc_result", body.names), type, mutable = true, source = at)
         val target = Result(owner, slot, nextResult++)
         results.addLast(target)
-        val tail = try { tailBlock(owner, items, type) } finally { results.removeLast() }
+        val tail = try {
+            val last = items.lastOrNull() as? IrReturn
+            if (concreteTail && last != null && last.returnTargetSymbol == owner.symbol) {
+                // Keep the declared join type whenever there is an early return.
+                val prefix = items.dropLast(1).flatMap(body::statement)
+                val value = body.expression(last.value)
+                val result = if (slot.written) body.adapt(value, type) else value
+                if (prefix.isEmpty()) result else Block(prefix, result)
+            } else tailBlock(owner, items, type)
+        } finally { results.removeLast() }
         if (!slot.written) return tail
         slot.read = true
         if (tail.restricted() && type !is Scalar) slot.readOnly = true
@@ -116,7 +143,7 @@ internal class InlineCalls(private val body: Body) {
 
     /** Feed a forwarded callback into an intrinsic that iterates internally.
      * Each invocation uses the original source, substitutions and captures. */
-    fun forwarded(raw: IrExpression?): ((List<Expression>) -> Expression)? {
+    fun forwarded(raw: IrExpression?, concreteTail: Boolean = false): ((List<Expression>) -> Expression)? {
         val callback = (raw as? IrGetValue)?.let { callbacks[it.symbol] } ?: return null
         val target = callback.function
         return { values ->
@@ -136,7 +163,7 @@ internal class InlineCalls(private val body: Body) {
                 }
                 val result = body.types.resolve(target.returnType, source, target)
                 val block = target.body as? IrBlockBody ?: source.fail(target, "missing callback body")
-                Block(bindings, expand(target, block.statements, result), source.at(target),
+                Block(bindings, expand(target, block.statements, result, concreteTail), source.at(target),
                     inlineConstraints = body.types.constraints(target))
             } finally {
                 enter(previous)

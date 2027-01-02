@@ -44,7 +44,7 @@ python3 tests/platform/run.py
 | freestanding | `none` | `freestanding-arm64-none` | `aarch64-freestanding` |
 
 - `auto` 在 Linux 和 Windows 上省略 ABI 后缀，延续两段目标名的行为。在 macOS 上解析为 `system`，在 UEFI 和 freestanding 上解析为 `none`。
-- `gcc` 是 Windows MinGW/GNU 环境的别名。Linux 上仅凭 GCC 无法确定 libc，需选择具体环境或 `auto`。kZig 不启动 GCC、MSVC 或 Zig。
+- `gcc` 是 Windows MinGW/GNU 环境的别名。Linux 上仅凭 GCC 无法确定 libc，需选择具体环境或 `auto`。选择目标本身不会启动外部编译器。[计算型 Zig 签名](zig-projections.md)和原生构建会使用目标配置调用 Zig。
 - `targetLib` 描述目标使用的库环境。它与 kZig 的 Runtime 开关、额外链接的业务库和实际编译器驱动分别配置。选择 `glibc` 或 `musl` 会检查 Zig ABI，是否需要链接 libc 由实际代码和构建命令决定。`none` 会拒绝在这份 Zig 源码的编译步骤上使用 `-lc`。独立目标文件随后交给外部链接器时，最终依赖仍由调用方控制。
 - UEFI 使用 Zig 的 `msvc` ABI 标记，同时不依赖系统 C 运行库。macOS 的 Zig ABI 标记为 `none`，使用系统库。这两个例子说明了平台、库环境与 Zig ABI 需要分开处理。
 

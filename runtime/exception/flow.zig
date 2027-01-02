@@ -4,6 +4,8 @@ pub const kzt_Throwable = struct {
     code: u32,
     id: usize,
     message: ?kzt_Message,
+    cause: if (@hasDecl(kzt_exception_module, "kzt_cause")) ?*const kzt_Throwable else void =
+        if (@hasDecl(kzt_exception_module, "kzt_cause")) null else {},
     detail: if (@hasDecl(kzt_exception_module, "kzt_SdkDetail")) ?kzt_exception_module.kzt_SdkDetail else void =
         if (@hasDecl(kzt_exception_module, "kzt_SdkDetail")) null else {},
     trace: if (@hasDecl(kzt_exception_module, "kzt_Trace")) kzt_exception_module.kzt_Trace else void =
@@ -11,6 +13,22 @@ pub const kzt_Throwable = struct {
 
     pub fn kztVisit(self: *const kzt_Throwable, tracer: anytype) void {
         tracer.value(&self.message);
+        if (comptime @hasDecl(kzt_exception_module, "kzt_cause")) tracer.value(&self.cause);
+    }
+};
+
+// Throwable has native layout, so the ordinary extern optional cannot hold it.
+pub const kzt_MaybeThrowable = struct {
+    pub const none: @This() = .{ .has = false, .payload = undefined };
+    has: bool,
+    payload: kzt_Throwable,
+
+    pub fn some(value: kzt_Throwable) @This() {
+        return .{ .has = true, .payload = value };
+    }
+
+    pub fn kztVisit(self: *const @This(), tracer: anytype) void {
+        if (self.has) tracer.value(&self.payload);
     }
 };
 

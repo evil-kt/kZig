@@ -11,12 +11,29 @@ internal fun AstBody.exception(e: NewException): Z {
         }
     }
     val message = e.message
-    val text = when {
+    fun text(input: Z) = if (message?.type == TextType) input
+        else ZIf(input.dot("has"), input.dot("payload"), id("null")).group()
+    val link = e.cause
+    if (link != null) {
+        return ordered(listOfNotNull(message, link.value), true) { args ->
+            val error = invoke("kzt_error", num(e.type.code), if (message == null) id("null") else text(args.first()))
+            flow.allocate(invoke("kzt_with_cause", error, args.last(), allocator))
+        }
+    }
+    val detail = when {
         message == null -> id("null")
         message.type == TextType -> expression(message)
-        else -> ordered(listOf(message), true) { (input) -> ZIf(input.dot("has"), input.dot("payload"), id("null")).group() }
+        else -> ordered(listOf(message), true) { text(it.single()) }
     }
-    return invoke("kzt_error", num(e.type.code), text)
+    return invoke("kzt_error", num(e.type.code), detail)
+}
+
+internal fun AstBody.exceptionName(e: ExceptionName): Z {
+    val labels = program.exceptions.map {
+        val name = if (it in ThrowableTypes.builtins) "kotlin.${it.name}" else it.name
+        arm(num(it.code), expression(Literal(if (e.separator) "$name: " else name, TextType)))
+    }
+    return Switch(expression(e.throwable).group().dot("code"), labels + arm(null, id("unreachable")), true)
 }
 
 internal fun AstBody.message(e: ExceptionMessage) = ordered(listOf(e.throwable), true) { (ex) ->
@@ -73,8 +90,7 @@ internal fun AstBody.text(e: TextCall): Z =
                 first.call("chars", invoke("kzt_Seq", id("u16")), num(program.tag(e.type)), allocator)))
             TextOp.FROM_CHARS -> {
                 val chars = first.call("ptr", invoke("kzt_Seq", id("u16")))
-                if (args.size == 1) flow.allocate(id("kzt_Text").call("fromChars", chars, allocator))
-                else io(id("kzt_Text").call("fromCharRange", chars, allocator, args[1], args[2]), ThrowableTypes.bounds)
+                flow.allocate(id("kzt_Text").call("fromChars", chars, allocator))
             }
             TextOp.READ_UTF8 -> io(id("kzt_Text").call("read", allocator, first, args[1]), ThrowableTypes.argument)
             TextOp.WRITE_UTF8 -> io(first.call("write", allocator, args[1], args[2]), ThrowableTypes.argument)

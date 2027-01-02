@@ -15,6 +15,7 @@ data class LogicalFunction(
     val constraints: List<ConstraintSite> = emptyList(),
     val instance: GenericUse? = null,
     val arguments: List<KType> = emptyList(),
+    val zigImport: org.kzig.core.ZigImport? = null,
 ) {
     val declaration get() = requireNotNull(instance).declaration
     var implementation: String = symbol

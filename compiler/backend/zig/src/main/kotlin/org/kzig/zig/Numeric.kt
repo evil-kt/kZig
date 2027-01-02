@@ -59,23 +59,16 @@ internal fun AstBody.convert(e: Convert): ZigNode {
 internal fun AstBody.machine(e: MachineCall, args: List<ZigNode>): ZigNode {
     val x = args.first()
     val t = type(e.type)
-    fun math(method: String, values: List<ZigNode> = args): ZigNode =
-        Invoke(Member(Member(invoke("@import", Atom("\"std\"")), "math"), method), values)
-    return when (e.op) {
-        POP -> cast("i32", invoke("@popCount", x))
-        CLZ -> cast("i32", invoke("@clz", x))
-        CTZ -> cast("i32", invoke("@ctz", x))
-        BITS, FROM_BITS -> cast(t, invoke("@bitCast", x))
-        ABS, SIN, COS, TAN, SQRT, EXP, LOG10, LOG2, CEIL, FLOOR -> invoke("@" + e.op.name.lowercase(), x)
-        LN -> invoke("@log", x)
-        TRUNCATE -> invoke("@trunc", x)
-        LN1P -> math("log1p")
-        POW -> math("pow", listOf(Atom(t)) + args)
-        COPY_SIGN -> math("copysign")
-        NEXT -> math("nextAfter", listOf(Atom(t)) + args)
-        ASIN, ACOS, ATAN, ATAN2, SINH, COSH, TANH, ASINH, ACOSH, ATANH, HYPOT, CBRT, EXPM1 ->
-            math(e.op.name.lowercase())
-        COMPARE -> {
+    return when (val op = e.op) {
+        is Builtin -> {
+            val call = Invoke("@" + op.name, args)
+            if (op.castResult) cast(t, call) else call
+        }
+        is Math -> {
+            val values = if (op.explicitType) listOf(Atom(t)) + args else args
+            Invoke(invoke("@import", string("std")).dot("math").dot(op.name), values)
+        }
+        Compare -> {
             val input = e.args.first().type
             val y = args[1]
             if (input == Scalar.BOOL || input == Scalar.CHAR) {

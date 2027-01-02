@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.kzig.core.*
+import org.kzig.frontend.coreZigHeaders
 
 /** K2/JVM and KLIB use separate symbol tables. Match only resolved external
  * top-level functions; local, member and user-defined overloads keep their symbol. */
@@ -104,7 +105,10 @@ internal class CoreLinker(
         if (files.map { it.fileEntry.name }.toSet() != inputs.keys) invalidSdk("Core KLIB source inventory mismatch")
         for (file in files) {
             val pkg = file.packageFqName.asString()
-            if (pkg != CORE_PREFIX + "kotlin" && !pkg.startsWith(CORE_PREFIX + "kotlin.")) {
+            val header = coreZigHeaders[inputs.getValue(file.fileEntry.name)]
+            if (header != null) {
+                if (pkg != CORE_PREFIX + header.pkg) invalidSdk("unexpected Zig package in Core KLIB: $pkg")
+            } else if (pkg != CORE_PREFIX + "kotlin" && !pkg.startsWith(CORE_PREFIX + "kotlin.")) {
                 invalidSdk("unexpected package in Core KLIB: $pkg")
             }
             val entries = file.declarations.mapNotNull { declaration ->
@@ -119,15 +123,15 @@ internal class CoreLinker(
                     else -> invalidSdk("unsupported Core declaration in ${file.fileEntry.name}: ${declaration.render()}")
                 }
             }
+            if (header != null && (entries.any { !it.isExternal } || entries.map { it.key() }.toSet() != header.targets.keys))
+                invalidSdk("Zig signatures changed in Core KLIB: $pkg")
             file.declarations.clear()
             file.declarations.addAll(entries)
             for (fn in entries) {
                 if (fn.isExpect || (!fn.isExternal && fn.body == null)) invalidSdk("unbound Core declaration ${fn.key()}")
                 if (fn.isExternal) {
-                    val op = SDK_PRIMITIVES[fn.logicalName()] ?: invalidSdk("unknown Core primitive ${fn.key()}")
-                    if (fn.visibility != DescriptorVisibilities.INTERNAL || fn.typeParameters.isNotEmpty() ||
-                        fn.parameters.any { it.kind != IrParameterKind.Regular || it.varargElementType != null } ||
-                        fn.parameters.map { typeKey(it.type) } != op.args || typeKey(fn.returnType) != op.result) {
+                    val known = header != null && fn.key() in header.targets
+                    if (!known || fn.visibility != DescriptorVisibilities.INTERNAL) {
                         invalidSdk("invalid Core primitive signature ${fn.key()}")
                     }
                 }
@@ -240,6 +244,12 @@ internal class CoreLinker(
                         // materialize a dependency as an ordinary IR file.
                         fn.parent !is IrPackageFragment || fn.parent in application -> null
                         fn.fqNameWhenAvailable?.asString() !in names -> null
+                        // The bootstrap Web KLIB omits reified on array intrinsics.
+                        // Normalize only the exact foreign signatures seen in this KLIB.
+                        fn.parent is IrFile && fn.key() == "kotlin.arrayOf<#0>(vararg kotlin.Array<out #0>):kotlin.Array<#0>" ->
+                            exported["kotlin.arrayOf<reified #0>(vararg kotlin.Array<out #0>):kotlin.Array<#0>"]
+                        fn.parent is IrFile && fn.key() == "kotlin.emptyArray<#0>():kotlin.Array<#0>" ->
+                            exported["kotlin.emptyArray<reified #0>():kotlin.Array<#0>"]
                         // IntProgression has a counter lowering and no list storage.
                         element.arguments.firstOrNull()?.type?.classOrNull?.owner?.fqNameWhenAvailable
                             ?.asString()?.startsWith("kotlin.ranges.") == true &&

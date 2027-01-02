@@ -252,7 +252,9 @@ internal class ZigTree(private val runtime: RuntimePlan, private val direct: Boo
                 node.params.forEachIndexed { i, (param, type) ->
                     if (i > 0) sep()
                     if (i in node.comptime) word("comptime")
-                    token(param); word(":"); write(type)
+                    token(param); word(":")
+                    // Zig records anytype in the parameter tokens, with no type node.
+                    if (type == id("anytype")) token("anytype") else write(type)
                 }
                 word(")")
                 if (node.inferredError) token("!")

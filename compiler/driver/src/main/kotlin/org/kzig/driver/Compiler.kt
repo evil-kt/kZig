@@ -1,9 +1,11 @@
 package org.kzig.driver
 
 import org.kzig.core.*
+import org.kzig.frontend.coreZigHeaders
 import org.kzig.frontend.cache.LocalKlibCache
 import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.kzig.frontend.K2Frontend
+import org.kzig.frontend.ZigSources
 import org.kzig.frontend.stdlib.CoreLibrary
 import org.kzig.frontend.stdlib.LinkedCore
 import org.kzig.frontend.stdlib.StdlibCompiler
@@ -12,6 +14,8 @@ import java.nio.file.Path
 import org.kzig.lowering.Lowering
 import org.kzig.analysis.analyze
 import org.kzig.ir.describeLayouts
+import org.kzig.analysis.zigImports
+import org.kzig.analysis.kotlinTupleCalls
 import org.kzig.analysis.describeAnalysis
 import org.kzig.zig.ZigEmitter
 import org.kzig.zig.ZigAstEmitter
@@ -42,6 +46,9 @@ class Compiler : KZigCompiler {
         try {
             val target = request.options.profile.resolvedTarget
             validate(request)
+            val zig = ZigSources(request.sources, target, request.options.zigComptime)
+            val frontendRequest = request.copy(sources = zig.sources, options = request.options.copy(
+                zigExports = request.options.zigExports + zig.kotlinPackages))
             val profile = request.options.profile
             val sdk = if (profile.usesCore) CoreLibrary.load(request.options.coreLibrary) else null
             val sdkApi = sdk?.additionalApi.orEmpty()
@@ -55,7 +62,8 @@ class Compiler : KZigCompiler {
                     sources + core?.sources.orEmpty(), request.dependencies, values, core?.bridges.orEmpty(), profile.sdk,
                     request.options.trackGenericDependencies, dependencyProfile,
                     request.options.analyzeRegions || (request.options.profileRegions && !request.options.partialSpecialization),
-                    regionProfile, request.options.partialSpecialization,
+                    regionProfile, request.options.partialSpecialization, zig.headers + coreZigHeaders, frontendRequest.options.zigExports,
+                    request.options.zigSpecializations, zig.kotlinCalls,
                 ).lower(files + core?.files.orEmpty(), planner::plan)
                 val program = analyze(model, request.options, planner)
                 if (dependencyProfile != null) dumps["generic-profile"] = dependencyProfile.describe()
@@ -98,6 +106,11 @@ class Compiler : KZigCompiler {
                         ZigBackend.AST -> addAll(ZigAstEmitter().emit(program, request.options.outputName))
                         ZigBackend.DIRECT -> add(ZigAstEmitter().direct(program, request.options.outputStem + ".kza"))
                     }
+                    for (module in zig.companions(program.zigImports(), program.kotlinTupleCalls())) {
+                        if (module.name == request.options.outputName)
+                            throw CompilationError(Diagnostic(Stage.INPUT, "output conflicts with Zig import '${module.name}'"))
+                        add(module)
+                    }
                     if (request.options.emitHeader) add(CHeader().emit(program, request.options.outputName))
                     if (request.options.emitIndex) add(analysisIndex(program, request, core?.bindings.orEmpty(), sdk?.fingerprint))
                 }
@@ -108,12 +121,12 @@ class Compiler : KZigCompiler {
                     val app = if (sdkApi.isEmpty()) files else files.filterNot { sources[it.fileEntry.name] in sdkApi }
                     sdk.withLinkedCore(app) { generateProgram(app, sources, values, it) }
                 }
-            val cache = request.options.cacheDirectory?.let { LocalKlibCache(request, events, sdkFingerprint = sdk?.fingerprint, sdkApi = sdkApi) }
+            val cache = request.options.cacheDirectory?.let { LocalKlibCache(frontendRequest, events, sdkFingerprint = sdk?.fingerprint, sdkApi = sdkApi) }
             val hit = cache?.read(::generate)
             if (hit != null) {
                 outputs += hit
             } else {
-                K2Frontend().analyze(request, diagnostics, dumps, sdkApi) { module, sources, values ->
+                K2Frontend().analyze(frontendRequest, diagnostics, dumps, sdkApi, zig.headers.keys) { module, sources, values ->
                     valueClasses = values
                     if (request.options.dumpFir && values.isNotEmpty()) dumps["values"] = values.sorted().joinToString()
                     outputs += generate(module.files, sources, values)
@@ -142,7 +155,7 @@ class Compiler : KZigCompiler {
 
     private fun validate(request: CompilationRequest) {
         fun invalid(reason: String): Nothing = throw CompilationError(Diagnostic(Stage.INPUT, reason))
-        if (request.sources.isEmpty()) invalid("no Kotlin sources")
+        if (request.sources.none { it.name.endsWith(".kt") }) invalid("no Kotlin sources")
         if ((request.options.analyzeRegions || request.options.profileRegions || request.options.partialSpecialization) &&
             !request.options.trackGenericDependencies)
             invalid("region analysis requires generic tracking")
@@ -150,8 +163,9 @@ class Compiler : KZigCompiler {
         if (request.options.coreLibrary != null && !request.options.profile.usesCore) invalid("--core-klib requires --sdk=core or --sdk=std")
         if (request.sources.distinctBy { it.module to it.path }.size != request.sources.size) invalid("duplicate source path")
         for (source in request.sources) {
-            if (!source.name.endsWith(".kt") || source.name.length == 3 || source.path.any { it.isISOControl() }) {
-                invalid("expected a .kt source file: ${source.path}")
+            if (source.name.substringAfterLast('.', "") !in setOf("kt", "zig") ||
+                source.name.substringBeforeLast('.').isEmpty() || source.path.any { it.isISOControl() }) {
+                invalid("expected a .kt or .zig source file: ${source.path}")
             }
         }
         if (request.options.profile.gcStress && (!request.options.profile.gc || !request.options.profile.runtime)) {

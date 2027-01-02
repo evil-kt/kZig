@@ -8,6 +8,11 @@ import org.kzig.ir.*
  * on the optimized program. List growth has its own backing allocator. */
 internal inline fun Expression.currentAllocation(at: SourceSpan, emit: (String, SourceSpan) -> Unit) {
     when (this) {
+        is Projected -> when (op) {
+            ZigOp.CLOSURE, ZigOp.RETAIN -> emit("ZigClosure root", location)
+            ZigOp.INVOKE -> if (args.first().type.zigClosure()) emit("ZigClosure call", location)
+            else -> Unit
+        }
         is Construct -> if (type.identity && !stack && !manual) emit("new $type", location)
         is Copy -> if (type.identity) emit("copy $type", at)
         is Pack -> if (!value.type.byReference) emit("box ${value.type.name}", at)
@@ -19,6 +24,8 @@ internal inline fun Expression.currentAllocation(at: SourceSpan, emit: (String, 
             else -> Unit
         }
         is TextCall -> if (op.allocates) emit(op.name, location)
+        is Call -> if (zig?.allocates == true) emit("Zig conversion", location)
+        is NewException -> cause?.let { emit("exception cause", it.location) }
         is ExceptionMessage -> materializeAt?.let { emit("formatted exception message", it) }
         else -> Unit
     }

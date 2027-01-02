@@ -26,18 +26,39 @@ object ThrowableTypes {
     val eof = ExceptionType("ReadAfterEOFException", 16, runtime)
     val noWhen = ExceptionType("NoWhenBranchMatchedException", 17, runtime)
     val unsupported = ExceptionType("UnsupportedOperationException", 18, runtime)
-    val builtins = listOf(throwable, exception, runtime, argument, state, arithmetic, bounds, cast, error, memory, nullPointer, arrayBounds, negativeSize, noSuchElement, numberFormat, eof, noWhen, unsupported)
+    val assertion = ExceptionType("AssertionError", 19, error)
+    val uninitialized = ExceptionType("UninitializedPropertyAccessException", 20, runtime)
+    val concurrentModification = ExceptionType("ConcurrentModificationException", 21, runtime)
+    val builtins = listOf(
+        throwable, exception, runtime, argument, state, arithmetic, bounds, cast, error, memory,
+        nullPointer, arrayBounds, negativeSize, noSuchElement, numberFormat, eof, noWhen, unsupported,
+        assertion, uninitialized, concurrentModification,
+    )
     fun builtin(name: String?): ExceptionType? {
         if (name == "java.util.NoSuchElementException" || name == "kotlin.collections.NoSuchElementException") return noSuchElement
+        if (name == "java.util.ConcurrentModificationException") return concurrentModification
         if (name?.substringBeforeLast('.') !in setOf("java.lang", "kotlin")) return null
         return builtins.firstOrNull { it.name == name?.substringAfterLast('.') }
     }
 }
 
 data class DiagnosticFormat(val fragments: List<String>, val values: List<Expression>)
+/** A non-literal cause needs an owned link in the current allocation scope. */
+data class CauseLink(val value: Expression, val location: SourceSpan)
 data class NewException(
     override val type: ExceptionType, val message: Expression?, val format: DiagnosticFormat? = null,
+    val cause: CauseLink? = null,
 ) : Expression
+
+data class ExceptionCause(val throwable: Expression) : Expression {
+    override val type = OptionalType(ThrowableTypes.throwable)
+}
+/** K2 has proved the subtype on this path. All throwable views have the same representation. */
+data class ExceptionView(val throwable: Expression, override val type: ExceptionType) : Expression
+
+data class ExceptionName(val throwable: Expression, val separator: Boolean) : Expression {
+    override val type = TextType
+}
 
 data class ExceptionMessage(val throwable: Expression, val materializeAt: SourceSpan? = null) : Expression {
     override val type = OptionalType(TextType)

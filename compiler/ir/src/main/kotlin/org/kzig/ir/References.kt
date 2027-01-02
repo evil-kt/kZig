@@ -52,6 +52,8 @@ fun KType.alwaysAligned(): Boolean {
     val active = mutableSetOf<RecordType>()
     fun aligned(type: KType): Boolean = when (type) {
         is Scalar -> type.bytes >= 4
+        is ZigNative -> type.kind == NativeKind.POINTER || type.kind == NativeKind.SLICE ||
+            type.kind == NativeKind.ARRAY && aligned(type.element)
         is OptionalType -> aligned(type.payload)
         is RecordType -> when {
             type.identity -> true

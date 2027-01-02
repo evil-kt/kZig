@@ -43,6 +43,7 @@ class K2Frontend {
         diagnostics: MutableList<Diagnostic>,
         dumps: MutableMap<String, String>,
         sdkApi: List<SourceInput> = emptyList(),
+        zigHeaders: Set<SourceInput> = emptySet(),
         consume: (IrModuleFragment, Map<String, SourceInput>, Set<String>) -> Unit,
     ) {
         val directory = Files.createTempDirectory("kzig-src-").toFile()
@@ -72,7 +73,7 @@ class K2Frontend {
             val values = mutableSetOf<String>()
             val pipeline = Pipeline(
                 RegisterSemantics(values),
-                CheckFir(inputs, diagnostics, dumps, request.options, request.dependencies),
+                CheckFir(inputs, diagnostics, dumps, request.options, request.dependencies, zigHeaders),
                 Handover(inputs, dumps, request.options) { module, files -> consume(module, files, values) },
             )
             val code = pipeline.execute(args, Services.EMPTY, messages)
@@ -132,6 +133,7 @@ private class CheckFir(
     private val dumps: MutableMap<String, String>,
     private val options: CompilerOptions,
     private val dependencies: Map<String, Set<String>>,
+    private val zigHeaders: Set<SourceInput>,
 ) : PipelinePhase<JvmFrontendPipelineArtifact, JvmFrontendPipelineArtifact>("CheckKZigFir") {
     override fun executePhase(input: JvmFrontendPipelineArtifact): JvmFrontendPipelineArtifact? {
         val files = input.frontendOutput.outputs.flatMap { it.fir }
@@ -146,6 +148,8 @@ private class CheckFir(
                         klass.source?.let { source.span(it.startOffset, it.endOffset) })
                 }
             }
+            // Generated Zig headers have a typed native ABI, independent of the C validator.
+            if (source in zigHeaders) continue
             for (function in file.declarations.filterIsInstance<FirNamedFunction>()) {
                 val exported = function.annotations.any {
                     it.annotationTypeRef.coneType.classId?.asSingleFqName()?.asString() in C_EXPORTS
@@ -162,7 +166,7 @@ private class CheckFir(
                     }
                     val primitive = fq in cPrimitives || (ref === function.returnTypeRef && fq == "kotlin.Unit")
                     val record = fq != null && !fq.startsWith("kotlin.") && !fq.startsWith("java.")
-                    val pointer = ref !== function.returnTypeRef && fq == "kzig.SelfHostMemoryRef"
+                    val pointer = fq == "zig.types.ZigPtr" || ref !== function.returnTypeRef && fq == "kzig.SelfHostMemoryRef"
                     if (type is ConeErrorType || pointer || (!type.isMarkedNullable && (primitive || record || buffer))) continue
                     val at = ref.source ?: function.source
                     diagnostics += Diagnostic(

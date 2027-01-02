@@ -18,7 +18,7 @@ SDK = ROOT / "build/core-sdk"
 DIFF = ROOT / "build/differential"
 MEMORY = ("managed", "arena", "strict")
 NUMERIC = ("numbers", "unsigned")
-PROBES = ("arrays", "characters", "collections", "diagnostics", "edges", "extrema", "factories",
+PROBES = ("arrays", "characters", "collections", "diagnostics", "exceptions", "edges", "extrema", "factories",
           "limits", "overloads", "search", "text", "abi")
 
 
@@ -106,7 +106,7 @@ def program_jobs():
         elif name == "characters":
             add(name, SDK / name / "Chars.kt", "--sdk=core", "--no-gc")
         else:
-            flags = ["--stack-traces"] if name == "diagnostics" else []
+            flags = ["--stack-traces"] if name in ("diagnostics", "exceptions") else []
             add(name, SDK / name / "Probe.kt", "--sdk=core", "--gc-stress", *flags)
     return jobs
 

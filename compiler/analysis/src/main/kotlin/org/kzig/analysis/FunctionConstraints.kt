@@ -262,8 +262,8 @@ internal class FunctionConstraints(
         private fun site(where: SourceSpan) = Site(fn, where, boundary, expansion)
 
         fun run() {
-            if (fn.linkage == Linkage.EXTERNAL) {
-                emit(Foreign, "unverified external call", fn.location)
+            if (fn.linkage.imported) {
+                if (fn.zigImport?.bundled != true) emit(Foreign, "unverified external call", fn.location)
                 return
             }
             fn.parameters.forEach(::promoted)
@@ -430,7 +430,12 @@ internal class FunctionConstraints(
             e.currentAllocation(at) { reason, where -> allocate(reason, where) }
             e.implicitFailures(at, ::fault)
             when (e) {
-                is Call -> edge(e.symbol, e.arguments, e.location)
+                is Projected -> if (e.op == ZigOp.INVOKE) emit(Foreign, "native callback", e.location)
+                is Call -> {
+                    if (e.zig?.transfers != null) allocate("Zig conversion scratch", e.location, HOST)
+                    if (e.zig != null) e.arguments.forEach { access(it, "Zig borrow", e.location, nested = e.zig?.transfers != null) }
+                    edge(e.symbol, e.arguments, e.location)
+                }
                 is VirtualCall -> {
                     access(e.args.first(), "virtual dispatch", e.location)
                     e.targets.values.forEach { edge(it, e.args, e.location) }
@@ -465,6 +470,7 @@ internal class FunctionConstraints(
                     access(e.right, "equals", nested = true)
                 }
                 is ExceptionMessage -> access(e.throwable, "exception message")
+                is ExceptionCause -> access(e.throwable, "exception cause")
                 is ListView -> access(e.original, "list view", e.location)
                 is SequenceCall -> {
                     val receiver = e.args.first()

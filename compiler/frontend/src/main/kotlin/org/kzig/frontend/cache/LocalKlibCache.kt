@@ -72,6 +72,10 @@ class LocalKlibCache(
         val key = digest {
             field(entry.key)
             field(request.options.emitHeader.toString())
+            request.options.zigExports.sorted().forEach { field("zig-export:$it") }
+            request.options.zigSpecializations.toSortedMap().forEach { (key, variants) ->
+                variants.forEach { field("zig-specialize:$key=${it.joinToString(",")}") }
+            }
             field(request.options.emitIndex.toString())
             // Both backends can reuse the same IR. Only the verified output set differs.
             if (request.options.zigBackend != ZigBackend.SOURCE) field(request.options.zigBackend.name)

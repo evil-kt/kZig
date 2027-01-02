@@ -25,6 +25,12 @@ zig build-exe build/hello.zig -O ReleaseFast -femit-bin=build/hello-app
 build/hello-app
 ```
 
+## 调用 Zig 函数
+
+用 `import zig.math.add` 即可调用同一源码目录下 `math.zig` 的 `pub fn add`。可直接运行 `kzig build-exe examples/zig-interop -o build/mixed`。[数组与字符串示例](../examples/zig-storage)展示了指针和切片的借用与复制规则。[结构体与泛型示例](../examples/zig-types)演示了如何构造 Zig 值、使用枚举和传入编译期参数。[批处理示例](../examples/zig-aggregates)用结构体切片修改指针字段指向的计数器，并保留未知枚举标签。文件组织、类型映射和分发方式见[从 Kotlin 调用 Zig](zig-interop.md)。
+
+需要精确控制 ABI 时，可用 `import zig.types.*` 和 `import zig.native.stats.*`。见[原生类型投影与 Zig 反向导入](zig-projections.md)、[定长数组与错误处理](../examples/zig-projections)和[双向调用](../examples/zig-native)。
+
 ## 写一个 C 库
 
 ```kotlin
@@ -176,7 +182,11 @@ fun snapshot(n: Int): Int {
 
 ## 异常处理
 
-支持按类型匹配 catch、重抛、finally、提前退出和释放清理。[消息示例](../tests/testData/inputs/Messages.kt)涵盖 `error()`、字符串插值、`Throwable.message`、没有消息和空消息的区别。用户异常可继承内建异常，提供固定消息或把单个 String 参数直接传给父构造器。暂不支持自定义异常字段、任意初始化逻辑和 cause 链。动态消息不能引用要释放的区域内存。C 边界通过线程局部错误码报告失败。
+支持按类型匹配 catch、重抛、finally、提前退出和释放清理。[消息示例](../tests/testData/inputs/Messages.kt)涵盖 `error()`、字符串插值、`Throwable.message`、没有消息和空消息的区别。用户异常可继承内建异常，提供固定消息，或把消息和异常原因按声明顺序直接传给父构造器。暂不支持自定义异常字段和任意初始化逻辑。C 边界通过线程局部错误码报告失败。
+
+`--sdk=core` 和 `--sdk=std` 都提供两种 `assert` 重载。各优化模式下条件均求值一次，失败时才运行消息回调。断言失败抛出 `AssertionError`，应使用 `catch (e: AssertionError)` 或 `catch (e: Error)` 处理，`catch (e: Exception)` 不会捕获它。
+
+`Throwable.cause` 返回可空的原始异常。可以通过 `e.cause?.message` 读取原因的消息，或用 `e.cause === original` 判断身份。非空原因会在当前分配域建立一条链接。动态消息及原因链不能引用要释放的 Arena 存储。详见[异常与断言](sdk.md#throwables)。
 
 ## 可选的局部任务
 

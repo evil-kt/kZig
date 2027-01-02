@@ -1,5 +1,15 @@
 package org.kzig.core
 
+/** Native switches which can affect @import("builtin") during type reflection. */
+data class ZigComptimeOptions(
+    val optimization: String = "Debug", val cpu: String? = null, val libc: Boolean = false, val pic: Boolean = false,
+    val output: ZigOutput = ZigOutput.OBJECT,
+)
+
+enum class ZigOutput(val command: String) {
+    OBJECT("build-obj"), LIBRARY("build-lib"), EXECUTABLE("build-exe"),
+}
+
 data class CompilerOptions(
     val dumpFir: Boolean = false,
     val dumpIr: Boolean = false,
@@ -22,6 +32,11 @@ data class CompilerOptions(
     val profileRegions: Boolean = false,
     val partialSpecialization: Boolean = false,
     val zigBackend: ZigBackend = ZigBackend.SOURCE,
+    /** Public native entry points for a Zig consumer of emitted source. */
+    val zigExports: Set<String> = emptySet(),
+    /** Concrete Zig argument tuples for a standalone library. */
+    val zigSpecializations: Map<String, List<List<String>>> = emptyMap(),
+    val zigComptime: ZigComptimeOptions = ZigComptimeOptions(),
 ) {
     /** Retain the historical default name for callers which only select the backend. */
     val outputStem: String get() = outputName.substringBeforeLast('.')

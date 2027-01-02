@@ -18,8 +18,10 @@ BUILTINS = {
     "E232":"实现 Comparable<Self> 的具体类型可参与极值比较，未提供独立擦除接口。",
     "E221":"CharSequence 支持 String 作为底层存储。",
     "E413":"String 使用 UTF-16 码元和 kZig 分配器。",
-    "E468":"Throwable 由异常通道传递，支持类型、编号、消息和可选堆栈。",
+    "E468":"内建 Throwable 支持消息、可空原因链、身份及可选堆栈。成员清单见 sdk/core/upstream/throwables.tsv。",
+    "E246":"内建 AssertionError 继承 Error，编号 19。支持消息、异常原因和 Core 断言。",
     "E249":"NoWhenBranchMatchedException 使用内建异常编号 17。",
+    "E250":"内建 UninitializedPropertyAccessException 继承 RuntimeException，编号 20。支持显式构造与捕获。",
     "E727":"OutOfMemoryError 使用内建异常编号 10。",
 }
 for name in ("E218","E219","E406","E407","E408","E409","E410","E411"):

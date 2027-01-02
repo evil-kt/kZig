@@ -4,7 +4,7 @@ from run import OUT, KZIG, CC, ZIG, INPUTS, check, run, compile_jvm
 
 
 def exercise(group, cases, support="", klib=None, modes=("Debug", "ReleaseFast"), inputs=INPUTS,
-             flags=("--gc-stress",), required=(), arena=False, jvm_prelude=""):
+             flags=("--gc-stress",), required=(), arena=False, jvm_prelude="", assertions=False):
     folder = OUT / group
     folder.mkdir(exist_ok=True, parents=True)
     c = ['#include "probe.h"', '#include <stdio.h>',
@@ -42,7 +42,7 @@ def exercise(group, cases, support="", klib=None, modes=("Debug", "ReleaseFast")
         check(any(name in link["signature"] for link in bindings), f"{group}: missing SDK binding for {name}")
     if not modes:
         return
-    expected = compile_jvm(folder/"ProbeJvm.kt", "ProbeJvmKt")
+    expected = compile_jvm(folder/"ProbeJvm.kt", "ProbeJvmKt", assertions=assertions)
     (folder/"jvm.txt").write_text(expected)
     wanted = expected.splitlines()
     check(len(wanted) == len(inputs)*len(cases), group+" oracle size")

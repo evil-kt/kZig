@@ -20,6 +20,19 @@ pub const kzt_Snapshot = struct {
     seen: kzt_std.AutoHashMapUnmanaged(usize, kzt_Ref) = .empty,
     pending: kzt_std.ArrayList(Work) = .empty,
 
+    // A callback imports several captures as one graph, so aliases and
+    // cycles spanning different lexical bindings survive the hand-off.
+    reuse_shared: bool = false,
+
+    pub fn finish(self: *kzt_Snapshot) !void {
+        while (self.advance()) |work| try work.fill(self, work.source, work.result);
+    }
+
+    pub fn deinit(self: *kzt_Snapshot) void {
+        self.seen.deinit(self.scratch);
+        self.pending.deinit(self.scratch);
+    }
+
     pub fn previous(self: *kzt_Snapshot, address: usize) ?kzt_Ref {
         if (self.spilled) return self.seen.get(address);
         for (self.small[0..self.count]) |entry| {
@@ -58,7 +71,7 @@ pub const kzt_Snapshot = struct {
         defer scratch.deinit();
         var plan = kzt_Snapshot{ .destination = dest, .scratch = scratch.allocator() };
         const result = try start(&plan, source);
-        while (plan.advance()) |work| try work.fill(&plan, work.source, work.result);
+        try plan.finish();
         return result;
     }
 };

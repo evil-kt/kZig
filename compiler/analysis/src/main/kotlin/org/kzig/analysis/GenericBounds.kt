@@ -16,7 +16,12 @@ internal fun LayoutPlanner.validateArguments(uses: List<GenericUse>): List<Gener
                     "${declaration.name}.${parameter.name} = ${type.describeType()}: $message", instance.at,
                     related = listOf(parameter.source)))
                 if (parameter.requireC && (type !is RecordType || !type.cLayout)) fail("@CStructOnly requires C layout")
-                if (type is ExceptionType) {
+                if (type is ZigNative && type.kind in setOf(NativeKind.NAMED, NativeKind.RESULT, NativeKind.ERROR)) {
+                    if (parameter.bounds != StorageBounds()) fail("layout bound requires Zig semantic analysis")
+                    unknown = true
+                    return@mapNotNull null
+                }
+                if (type is ExceptionType || type is OptionalType && type.payload is ExceptionType) {
                     if (parameter.bounds != StorageBounds()) fail("no fixed portable size for an exception")
                     unknown = true
                     return@mapNotNull null

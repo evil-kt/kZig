@@ -28,6 +28,8 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
                 val path = "${record.cReason}.${field.name} -> ${field.type}"
                 if (field.inlineDepth != null) fail(field.source, "@Inline field in C layout: $path")
                 when (val nested = field.type) {
+                    is ZigNative -> if (!nativeCField(nested))
+                        fail(field.source, "unsupported projected type in C layout: $path")
                     is RecordType -> {
                         if (nested.enumeration) fail(field.source, "enum in C layout, export an explicit integer: $path")
                         if (nested.identity) fail(field.source, "managed reference in C layout: $path")
@@ -110,6 +112,9 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
         val scan = mutableListOf<Int>()
         for (field in physical) {
             val type = field.type
+            if (type is ZigNative && !fixedStorage(type)) {
+                fail(field.source, "native field requires a fixed ZigArray, closure or native pointer: ${type.name}")
+            }
             val offset = align(end, alignment(type))
             offsets[field] = offset
             // The runtime tests presence before tracing these potential offsets.
@@ -125,7 +130,27 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
         record.layout = Layout(align(end.coerceAtLeast(1), alignment), alignment, physical, offsets, scan)
     }
 
+    private fun nativeCField(type: KType): Boolean = when (type) {
+        is Scalar -> type.bytes > 0
+        is ZigNative -> type.isCPointer || type.kind == NativeKind.ARRAY && type.number > 0 && nativeCField(type.element)
+        else -> false
+    }
+
+    private fun fixedStorage(type: KType): Boolean = when (type) {
+        is Scalar -> type.bytes > 0
+        is ZigNative -> type.kind == NativeKind.POINTER || type.kind == NativeKind.FUNCTION || type.kind == NativeKind.CLOSURE ||
+            type.kind == NativeKind.ARRAY && type.number > 0 && fixedStorage(type.element)
+        else -> false
+    }
+
     fun size(type: KType): Int = when (type) {
+        is ZigNative -> when (type.kind) {
+            NativeKind.TYPE, NativeKind.LENGTH -> 0
+            NativeKind.ARRAY -> Math.multiplyExact(type.number, size(type.element))
+            NativeKind.SLICE, NativeKind.CLOSURE -> 2 * pointerBytes
+            NativeKind.INT, NativeKind.UINT, NativeKind.FLOAT -> maxOf(1, Integer.highestOneBit((type.number - 1) / 8) * 2)
+            else -> pointerBytes
+        }
         is ExceptionType -> error("exception field must be rejected before layout")
         TextType -> 2 * pointerBytes
         is Scalar -> type.bytes
@@ -135,6 +160,12 @@ class LayoutPlanner(private val pointerBytes: Int = 8) {
     }
 
     fun alignment(type: KType): Int = when (type) {
+        is ZigNative -> when (type.kind) {
+            NativeKind.TYPE, NativeKind.LENGTH -> 1
+            NativeKind.ARRAY -> alignment(type.element)
+            NativeKind.INT, NativeKind.UINT, NativeKind.FLOAT -> minOf(16, size(type))
+            else -> pointerBytes
+        }
         is ExceptionType -> error("exception field must be rejected before layout")
         is DynamicType, TextType -> pointerBytes
         is Scalar -> type.bytes

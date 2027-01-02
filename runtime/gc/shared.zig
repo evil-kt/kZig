@@ -370,18 +370,32 @@ pub fn kzt_SharedRuntimeWithWeak(comptime GC: type, comptime Weak: type) type {
                     return error.Unprotected;
                 }
                 if (!rt.heap.shareable(address)) return error.PrivateEdge;
-                for (rt.slots.items, 0..) |*slot, index| {
-                    if (slot.address != 0 or slot.version == 0) continue;
-                    slot.address = address;
-                    slot.type_id = type_id;
-                    return .{ .index = @intCast(index), .version = slot.version };
-                }
-                if (rt.slots.items.len >= 0x80000000) return error.TableFull;
-                const index: u32 = @intCast(rt.slots.items.len);
-                try rt.slots.append(rt.heap.backing, .{ .address = address, .type_id = type_id });
-                return .{ .index = index, .version = 1 };
+                return rt.insertLocked(address, type_id);
             }
         };
+
+        fn insertLocked(rt: *Self, address: usize, type_id: usize) !Handle {
+            for (rt.slots.items, 0..) |*slot, index| {
+                if (slot.address != 0 or slot.version == 0) continue;
+                slot.address = address;
+                slot.type_id = type_id;
+                return .{ .index = @intCast(index), .version = slot.version };
+            }
+            if (rt.slots.items.len >= 0x80000000) return error.TableFull;
+            const index: u32 = @intCast(rt.slots.items.len);
+            try rt.slots.append(rt.heap.backing, .{ .address = address, .type_id = type_id });
+            return .{ .index = index, .version = 1 };
+        }
+
+        /// Copy under the same lock as revocation. The original strong slot
+        /// already protects this graph, including during a frozen GC snapshot.
+        pub fn retainTyped(rt: *Self, handle: Handle, expected: usize, tag: usize) !Handle {
+            rt.lock();
+            defer rt.unlock();
+            const slot = try rt.resolveLocked(handle);
+            if (slot.type_id != expected) return error.WrongType;
+            return rt.insertLocked(slot.address, tag);
+        }
 
         /// One strong handle per registration. Stop admitting callbacks
         /// before waiting for in-flight work, then release the context.
@@ -529,9 +543,14 @@ pub fn kzt_SharedRuntimeWithWeak(comptime GC: type, comptime Weak: type) type {
         }
 
         pub fn release(rt: *Self, handle: Handle) !void {
+            return rt.releaseTyped(handle, null);
+        }
+
+        pub fn releaseTyped(rt: *Self, handle: Handle, expected: ?usize) !void {
             rt.lock();
             defer rt.unlock();
             const slot = try rt.resolveLocked(handle);
+            if (expected) |tag| if (slot.type_id != tag) return error.WrongType;
             slot.address = 0;
             slot.version +%= 1; // retire on wrap; never issue version zero
         }

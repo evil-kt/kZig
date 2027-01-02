@@ -54,6 +54,40 @@ internal fun Body.enumText(type: RecordType, value: Expression, at: SourceSpan):
     return Block(listOf(Let(slot, value)), Choice(arms, TextType))
 }
 
+/** A non-exhaustive Zig enum is a nominal value around its backing integer.
+ * Look up names lazily, without assigning an ordinal to an unknown value. */
+internal fun Body.openEnumCall(node: IrCall): Expression? {
+    val fn = node.symbol.owner
+    val owner = fn.parent as? IrClass ?: return null
+    val klass = if (owner.isCompanion) owner.parent as? IrClass ?: return null else owner
+    val record = types.declarations[klass] ?: return null
+    val decl = record.zigDeclaration?.takeIf { it.openTag != null } ?: return null
+    val at = source.at(node)
+    types.checkDeclaration(klass, at, decl.name)
+    val field = record.fields.single()
+    fun tag(name: String) = Literal(ZigEnumTag(record, name), field.type)
+    val prop = fn.correspondingPropertySymbol?.owner?.name?.asString()
+    if (owner.isCompanion) {
+        val raw = when {
+            prop != null && prop in decl.entries -> tag(prop)
+            fn.name.asString() == "fromRaw" -> expression(node.arguments.last() ?: source.fail(node, "missing raw value"))
+            else -> return null
+        }
+        return Construct(record, listOf(raw), at)
+    }
+    if (prop !in setOf("name", "ordinal", "isKnown")) return null
+    val input = expression(node.arguments.first() ?: source.fail(node, "missing enum receiver"))
+    val raw = Slot(unique("kzc_tag", names), field.type, source = at).also { it.read = decl.entries.isNotEmpty() }
+    val result = types.resolve(node.type, source, node)
+    fun value(index: Int): Expression = when (prop) {
+        "name" -> MakeOptional(result as OptionalType, decl.entries.getOrNull(index)?.let { Literal(it, TextType) })
+        "ordinal" -> IntegerLiteral(index)
+        else -> BooleanLiteral(index >= 0)
+    }
+    val cases = decl.entries.mapIndexed { i, name -> Equal(Read(raw), tag(name), false) to value(i) }
+    return Block(listOf(Let(raw, GetField(field, input))), Choice(cases + (BooleanLiteral(true) to value(-1)), result))
+}
+
 internal fun Body.enumCall(node: IrCall, fq: String?): Expression? {
     val owner = node.symbol.owner
     val at = source.at(node)

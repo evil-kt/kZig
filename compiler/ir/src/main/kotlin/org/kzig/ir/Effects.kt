@@ -95,6 +95,7 @@ data class Effects(
 }
 
 fun KType.tracked(): Boolean = when (this) {
+    is ZigNative -> false
     is Scalar -> false
     is OptionalType -> payload.tracked()
     is RecordType -> identity || layout.scan.isNotEmpty()

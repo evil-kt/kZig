@@ -36,15 +36,34 @@ internal class Capabilities(private val program: Program, private val profile: P
     }
 
     fun select(): Program {
-        val exports = program.functions.filter { it.linkage == Linkage.EXPORT }
-        for (fn in exports.ifEmpty { program.functions }) analyze(fn, RegionKind.LOCAL, emptyList())
+        val public = program.kotlinEntries
+        val exports = program.functions.filter { it.linkage == Linkage.EXPORT || it.symbol in public }
+        val roots = exports.ifEmpty { program.functions.filter { it.linkage != Linkage.ZIG } }
+        for (fn in roots) analyze(fn, RegionKind.LOCAL, emptyList())
+        val managed = exports.firstOrNull { it.symbol in public && (it.hasZigHandles() || it.symbol in program.allocatorArguments) }
+        val record = program.kotlinClasses.keys.firstOrNull { it.zigHandle() }
+        val location = managed?.location ?: record?.source
+        if (location != null) {
+            val owner = managed?.symbol ?: record?.qualifiedName
+            for (key in listOf("local-gc", "managed-exports"))
+                requireCapability(key, "$owner -> Zig handle -> $key", location)
+        }
+        for (recordType in program.records) {
+            val field = recordType.fields.firstOrNull { containsClosure(it.type) } ?: continue
+            for (key in listOf("local-gc", "zig-closures"))
+                requireCapability(key, "${recordType.qualifiedName}.${field.name} -> ZigClosure -> $key", field.source)
+        }
         val functions = program.functions.filter { it.symbol in reached }.map {
             if ("shared" in reasons && it.symbol in handleAccesses) it.copy(mayFail = true) else it
         }
         val fields = program.records.flatMap { record -> record.fields.map { it.type } }.flatMap { t ->
             if (t is OptionalType) listOf(t, t.payload) else listOf(t)
         }
-        val dynamic = program.dynamicTypes.filterTo(linkedSetOf()) { it in tags }
+        // All Throwable views have the same payload. Their precise class is
+        // carried by the failure code, even if widened before boxing.
+        val dynamic = program.dynamicTypes.filter { it in tags }.mapTo(linkedSetOf()) {
+            if (it is ExceptionType) ThrowableTypes.throwable else it
+        }
         // A list may be widened before erasure. Its header describes the
         // original allocation even when the caller sees a supertype.
         if (dynamic.any { it is SequenceType }) dynamic.addAll(sequences)
@@ -84,13 +103,43 @@ internal class Capabilities(private val program: Program, private val profile: P
             }
         }
         if (fn.temporary) visitor.need("temporary", "bulk reclaim", fn.location)
-        fn.parameters.forEach { visitor.type(it.type, fn.location) }
+        fn.parameters.forEachIndexed { i, slot ->
+            if (fn.zigImport?.parameters?.get(i)?.comptime != true) visitor.type(slot.type, fn.location)
+        }
         visitor.type(fn.result, fn.location)
         visitor.statements(fn.body)
         if (fn.symbol in program.throwing) {
             visitor.need("exceptions", "failure propagation", fn.location)
             if (profile.stackTraces) visitor.need("stack-traces", "exception sites", fn.location)
         }
+    }
+
+    private fun containsClosure(type: KType): Boolean = when (type) {
+        is ZigNative -> type.zigClosure() || type.arguments.any(::containsClosure)
+        is SequenceType -> containsClosure(type.element)
+        is OptionalType -> containsClosure(type.payload)
+        else -> false
+    }
+
+    private fun requireCapability(key: String, chain: String, where: SourceSpan) {
+        reasons.putIfAbsent(key, chain)
+        val disabled = when {
+            !profile.runtime -> "--no-runtime"
+            !profile.experimentalTasks && key == "experimental-tasks" -> "missing --experimental-tasks"
+            !profile.threads && key == "experimental-tasks" -> "--single-threaded"
+            profile.resolvedTarget.isFreestanding &&
+                key in setOf("local-gc", "shared", "manual", "process", "hosted-io", "monitors", "workers") ->
+                "target ${profile.resolvedTarget.name}"
+            !profile.stdlib && key == "stdlib" -> "--nostd"
+            profile.sdk == Sdk.NONE && key == "stdlib" -> "--sdk=none"
+            (profile.sdk == Sdk.NONE || profile.sdk == Sdk.CORE) &&
+                key in setOf("hosted-io", "process-arguments") -> "--sdk=${profile.sdkName}"
+            !profile.gc && (key == "local-gc" || key == "shared") -> "--no-gc"
+            !profile.exceptions && key == "exceptions" -> "--no-exceptions"
+            !profile.threads && key in setOf("shared", "monitors", "workers") -> "--single-threaded"
+            else -> return
+        }
+        throw CompilationError(Diagnostic(Stage.IR, "$disabled disables a required capability: $chain", where))
     }
 
     private inner class Visitor(val fn: Function, var scope: RegionKind, val path: List<String>) : Walker() {
@@ -105,28 +154,15 @@ internal class Capabilities(private val program: Program, private val profile: P
         fun need(key: String, why: String, where: SourceSpan = at) {
             if (inherited && key == "allocator") direct.add(fn.symbol)
             val chain = (path + why + key).joinToString(" -> ")
-            reasons.putIfAbsent(key, chain)
-            val disabled = when {
-                !profile.runtime -> "--no-runtime"
-                !profile.experimentalTasks && key == "experimental-tasks" -> "missing --experimental-tasks"
-                !profile.threads && key == "experimental-tasks" -> "--single-threaded"
-                profile.resolvedTarget.isFreestanding &&
-                    key in setOf("local-gc", "shared", "manual", "process", "hosted-io", "monitors", "workers") ->
-                    "target ${profile.resolvedTarget.name}"
-                !profile.stdlib && key == "stdlib" -> "--nostd"
-                profile.sdk == Sdk.NONE && key == "stdlib" -> "--sdk=none"
-                (profile.sdk == Sdk.NONE || profile.sdk == Sdk.CORE) &&
-                    key in setOf("hosted-io", "process-arguments") -> "--sdk=${profile.sdkName}"
-                !profile.gc && (key == "local-gc" || key == "shared") -> "--no-gc"
-                !profile.exceptions && key == "exceptions" -> "--no-exceptions"
-                !profile.threads && key in setOf("shared", "monitors", "workers") -> "--single-threaded"
-                else -> return
-            }
-            throw CompilationError(Diagnostic(Stage.IR, "$disabled disables a required capability: $chain", where))
+            requireCapability(key, chain, where)
         }
 
         fun type(t: KType, where: SourceSpan) {
             when (t) {
+                is ZigNative -> if (containsClosure(t)) {
+                    need("local-gc", "ZigClosure", where)
+                    need("zig-closures", "ZigClosure", where)
+                }
                 is SequenceType -> {
                     sequences += t
                     need("sequences", t.kind.name, where)
@@ -144,6 +180,24 @@ internal class Capabilities(private val program: Program, private val profile: P
                 is ExceptionType -> need("exceptions", t.name, where)
                 else -> Unit
             }
+        }
+
+        private fun checkCapture(slot: Slot, where: SourceSpan) {
+            val visited = mutableSetOf<KType>()
+            fun safe(t: KType): Boolean {
+                if (!visited.add(t)) return true
+                return when (t) {
+                    is RefType, is DynamicType, is ExceptionType -> false
+                    is ZigNative -> !t.hasAddress && t.kind !in setOf(NativeKind.TYPE, NativeKind.LENGTH, NativeKind.OPAQUE)
+                    is RecordType -> t.fields.all { safe(it.type) }
+                    is OptionalType -> safe(t.payload)
+                    is SequenceType -> safe(t.element)
+                    else -> true
+                }
+            }
+            if (slot.addressTaken || slot.alias != null || !safe(slot.type)) throw CompilationError(
+                Diagnostic(Stage.IR, "ZigClosure cannot capture borrowed or native address storage '${slot.name}'", where))
+            snapshot(slot.type, "ZigClosure capture ${slot.name}", where)
         }
 
         /** Only concrete data graphs can be copied completely. Visit each
@@ -240,7 +294,7 @@ internal class Capabilities(private val program: Program, private val profile: P
                     type(e.target, at)
                 }
                 is Pack -> tags.add(e.value.type)
-                is Unpack -> tags.add(e.target)
+                is Unpack -> if (e.value.type is DynamicType) tags.add(e.target)
                 is VirtualCall -> tags.addAll(e.targets.keys)
                 is ListView -> {
                     val element = (e.original.type as SequenceType).element
@@ -284,7 +338,11 @@ internal class Capabilities(private val program: Program, private val profile: P
                 e.complete?.let(::expression)
                 return
             }
-            super.expression(e)
+            val zig = (e as? Call)?.zig
+            // Comptime literals become Zig syntax, not runtime String storage.
+            if (e is Call && zig != null && zig.parameters.any { it.comptime }) {
+                e.arguments.forEachIndexed { i, arg -> if (!zig.parameters[i].comptime) expression(arg) }
+            } else super.expression(e)
             e.currentAllocation(at, ::allocation)
             when (e) {
                 is Print, is ReadLine, is MonotonicNanos -> {
@@ -313,10 +371,14 @@ internal class Capabilities(private val program: Program, private val profile: P
                     if (e.op.weak) need("weak-roots", "GlobalMemory.${e.op}", e.location)
                 }
                 is LocalGc -> need("local-gc", "LocalGC.${e.op}", e.location)
-                is NewException -> if (e.format != null) {
-                    need("sdk-diagnostics", "scalar exception arguments", at)
-                    type(TextType, at)
+                is NewException -> {
+                    if (e.format != null) {
+                        need("sdk-diagnostics", "scalar exception arguments", at)
+                        type(TextType, at)
+                    }
+                    e.cause?.let { need("exception-causes", "cause link", it.location) }
                 }
+                is ExceptionCause -> need("exception-causes", "read cause")
                 is ExceptionMessage -> e.materializeAt?.let {
                     need("sdk-diagnostics", "formatted exception message", it)
                 }
@@ -332,6 +394,16 @@ internal class Capabilities(private val program: Program, private val profile: P
                     need("manual", e.op.name, e.location)
                     if (inherited && e.op == ManualOp.ATTACH) direct.add(fn.symbol)
                     if (scope == RegionKind.MANUAL && e.op == ManualOp.ATTACH) allocation("attach descriptor", e.location)
+                }
+                is Projected -> when (e.op) {
+                    ZigOp.CALLBACK -> invoke(e.member)
+                    ZigOp.CLOSURE -> {
+                        if (scope !in setOf(RegionKind.LOCAL, RegionKind.GLOBAL)) throw CompilationError(
+                            Diagnostic(Stage.IR, "ZigClosure needs a managed allocation scope", e.location))
+                        for (capture in e.args) checkCapture((capture as Read).slot, e.location)
+                        analyze(lookup.getValue(e.member), RegionKind.GLOBAL, path)
+                    }
+                    else -> Unit
                 }
                 is Call -> invoke(e.symbol)
                 is VirtualCall -> e.targets.values.forEach(::invoke)

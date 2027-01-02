@@ -34,14 +34,14 @@ def run(*cmd, reject=None, cwd=OUT, stdin=None, stderr=False):
         check(result.returncode == 0, (cmd, result.returncode, result.stderr[:1800]))
     return result.stderr if stderr else result.stdout
 
-def compile_jvm(source, entry, stdin=None):
+def compile_jvm(source, entry, stdin=None, *, assertions=False):
     libs = KZIG.parents[1] / "lib"
     jars = str(libs/"*")
     stdlib = next(libs.glob("kotlin-stdlib-*.jar"))
     classes = OUT / "classes" / entry
     run(JAVA,"-Xmx1g","-cp",jars,"org.jetbrains.kotlin.cli.jvm.K2JVMCompiler","-no-reflect","-no-stdlib",
         "-cp",stdlib,"-d",classes,source)
-    return run(JAVA,"-cp",str(classes)+os.pathsep+jars,entry,stdin=stdin)
+    return run(JAVA,*(["-ea"] if assertions else []),"-cp",str(classes)+os.pathsep+jars,entry,stdin=stdin)
 
 def verify_distribution():
     klib = OUT / "rebuilt.klib"
@@ -174,6 +174,7 @@ def main():
     from abi_check import exercise as abi
     from overloads import exercise as overloads
     from diagnostics import exercise as diagnostics
+    from exceptions import exercise as exceptions
     from search import exercise as search
     from limits import exercise as limits
     from hosted_sdk import exercise as hosted_sdk
@@ -181,7 +182,7 @@ def main():
     from custom import exercise as custom
     for name, suite in (("numbers",numeric), ("unsigned",unsigned), ("arrays",arrays), ("edges",edges), ("extrema",extrema),
                         ("characters",characters), ("text",strings), ("collections",collections), ("factories",factories),
-                        ("overloads",overloads), ("abi",abi), ("diagnostics",diagnostics),
+                        ("overloads",overloads), ("abi",abi), ("diagnostics",diagnostics), ("exceptions",exceptions),
                         ("search",search), ("limits",limits), ("hosted_sdk",hosted_sdk)):
         output[name]=suite()
     output["coverage"]=summarize(output)

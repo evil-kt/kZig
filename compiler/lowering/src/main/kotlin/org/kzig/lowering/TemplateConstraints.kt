@@ -153,6 +153,13 @@ internal fun Types.checkTemplate(template: IrSimpleFunction) {
                     is IrConstructorCall -> {
                         val owner = element.symbol.owner.parentAsClass
                         val name = owner.fqNameWhenAvailable?.asString()
+                        val last = element.arguments.lastOrNull()
+                        if (last != null && !(last is IrConst && last.value == null) &&
+                            Errors.builtin(name) != null &&
+                            element.symbol.owner.parameters.lastOrNull()?.type?.classOrNull?.owner
+                                ?.fqNameWhenAvailable?.asString() in setOf("kotlin.Throwable", "java.lang.Throwable")) {
+                            allocate(element, "exception cause")
+                        }
                         if (name in arrayClasses) {
                             allocate(element, "array storage")
                             val size = element.arguments.firstOrNull()

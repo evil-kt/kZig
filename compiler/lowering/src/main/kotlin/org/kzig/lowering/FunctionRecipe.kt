@@ -44,7 +44,7 @@ internal class FunctionRecipe(private val fn: IrSimpleFunction) {
             is IrConstructorCall -> {
                 transport = false
                 store(node, node.type)
-                if (node.arguments.any { it == null }) open = true
+                if (!node.symbol.owner.isPrimary || node.arguments.any { it == null }) open = true
             }
             is IrTypeOperatorCall -> if (node.operator != IrTypeOperator.IMPLICIT_COERCION_TO_UNIT) {
                 transport = false

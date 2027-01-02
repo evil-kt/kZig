@@ -50,7 +50,7 @@ def verify_core(script, home, env):
     library = home / "Core SDK.klib"
     report = run([script, "stdlib", "--dump-sdk", "-o", library], home, env).stdout
     with ZipFile(next((script.parents[1] / "lib").glob("kzig-sdk-core-*.jar"))) as sdk:
-        for notice in ("LICENSE.txt", "COPYRIGHT.txt", "NOTICE.txt", "origins.tsv", "contracts.tsv"):
+        for notice in ("LICENSE.txt", "COPYRIGHT.txt", "NOTICE.txt", "origins.tsv", "contracts.tsv", "throwables.tsv"):
             if not sdk.read("META-INF/kzig/kotlin/" + notice):
                 raise RuntimeError("missing Kotlin provenance: " + notice)
         bundle = sdk.read("kzig/sdk/core.klib")
@@ -143,6 +143,13 @@ def verify():
             if "cache " + expected not in proc.stderr:
                 raise RuntimeError(proc.stderr)
         print("PASS standalone archive, empty cache, CLI diagnostics, cold and hot KLIB")
+        mixed = ROOT / "examples/zig-interop"
+        run([script, "compile", mixed, "-o", output / "mixed.zig"], home, env)
+        module, = output.glob("kzig_import_*.zig")
+        if (module.read_bytes() != (mixed / "math.zig").read_bytes() or
+                f'@import("{module.name}").add(' not in (output / "mixed.zig").read_text()):
+            raise RuntimeError("missing Zig file import in packaged CLI output")
+        print("PASS packaged Kotlin/Zig source compilation without a native toolchain")
         verify_guide(script, home, env)
         verify_core(script, home, env)
 

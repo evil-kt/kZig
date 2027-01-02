@@ -91,8 +91,8 @@ python3 tests/native/run.py
 
 - [Arenas.kt](../tests/testData/inputs/Arenas.kt) 和 [arenas.c](../tests/native/arenas.c) 通过仅测试时注入的 `kzig_trace` 记录事件。1/2 为区域进入和释放，3/4 为严格主体进入和退出，5/6 为自管分配和显式释放，7 为调用 complete。嵌套为 1122，提前返回和空区域均为 12，严格回调为 13472。严格主体使用固定缓冲区，不向托管分配器回退。
 - M5.01 [可达性与裁剪](../compiler/analysis/src/main/kotlin/org/kzig/analysis/Capabilities.kt) 结合调用图和入口的分配上下文选择能力，见[配置测试](../compiler/driver/src/test/kotlin/org/kzig/driver/ProfilesTest.kt)。
-- M5.03–06 [Exceptions.kt](../tests/testData/inputs/Exceptions.kt) 和 [exceptions.c](../tests/native/exceptions.c) 验证多条退出路径，含嵌套 catch、子类型、保留异常身份的重抛、finally 改写返回、循环退出、异常清理、预算耗尽、除零与数组越界。当前自定义 Throwable 子类限无额外字段，支持固定消息和转发 String 参数。尚未复刻 JVM 栈轨迹或任意异常对象字段。
-- 可能失败的导出函数会生成显式结果包装，错误时给 C 返回零值。立即在当前线程读取 `kzig_last_error()`。0 成功，4 参数，5 状态，6 算术，7 索引，8 类型转换，10 内存不足，12 数组越界，100 起为当前程序的自定义异常。查询必须紧跟相应调用，普通不可抛错导出不设置状态。
+- M5.03–06 [Exceptions.kt](../tests/testData/inputs/Exceptions.kt) 和 [exceptions.c](../tests/native/exceptions.c) 验证多条退出路径，含嵌套 catch、子类型、保留异常身份的重抛、finally 改写返回、循环退出、异常清理、预算耗尽、除零与数组越界。当前自定义 Throwable 子类限无额外字段，支持固定消息以及向父类转发消息和异常原因。尚未复刻 JVM 栈轨迹或任意异常对象字段。
+- 可能失败的导出函数会生成显式结果包装，错误时给 C 返回零值。立即在当前线程读取 `kzig_last_error()`。0 成功，4 参数，5 状态，6 算术，7 索引，8 类型转换，10 内存不足，12 数组越界，19 断言失败，20 未初始化属性访问，21 并发修改，100 起为当前程序的自定义异常。查询必须紧跟相应调用，普通不可抛错导出不设置状态。
 - M5.07–08 [Strings.kt](../tests/testData/inputs/Strings.kt) 和 [strings.c](../tests/native/strings.c) 验证 UTF-16 码元、代理对、内嵌零、字符数组、子串与 UTF-8 往返。`readUtf8` 接收借用地址和字节长度，`writeUtf8` 接收目标缓冲区和字节容量，成功返回实际字节数，不写终止符。长度零允许空输入。编码错误和不足的容量不会写入目标。调用者保证地址有效并负责释放。首批 String、Array、ArrayList、List、Pair 复用 Kotlin 声明与调用语法，目标侧实现按需提供，尚未直接复用整套 JVM 标准库源码。
 
 ### 自管与严格区域的故障注入

@@ -38,10 +38,33 @@ internal fun Expression.implicitFailures(at: SourceSpan, emit: (ExceptionType, S
             SequenceOp.ADD -> emit(Errors.memory, "possible list growth", location)
             SequenceOp.COPY, SequenceOp.REVERSE, SequenceOp.SIZE, SequenceOp.STRIDE -> Unit
         }
+        is Projected -> when (op) {
+            ZigOp.CLOSURE, ZigOp.RETAIN, ZigOp.RELEASE -> emit(Errors.state, "ZigClosure lifetime", location)
+            ZigOp.INVOKE -> if (args.first().type.zigClosure()) emit(Errors.state, "ZigClosure call", location)
+            ZigOp.OR_THROW, ZigOp.UNION_READ -> emit(Errors.state, "Zig projection", location)
+            ZigOp.UNWRAP -> if (member == "checked") emit(Errors.nullPointer, "null Zig pointer", location)
+            ZigOp.GET, ZigOp.SET -> {
+                val native = args.first().type as ZigNative
+                if (native.kind == NativeKind.SLICE || native.kind == NativeKind.ARRAY && args[1] !is IntegerLiteral)
+                    emit(Errors.arrayBounds, "native index", location)
+            }
+            else -> Unit
+        }
+        is Call -> zig?.let { native ->
+            if (native.checksLength || native.checksEncoding || native.pointerResult || native.transfers != null)
+                emit(Errors.argument, "Zig argument or result", location)
+            if (native.fallible) {
+                emit(Errors.bounds, "Zig bounds", location)
+                if (!native.bundled) {
+                    emit(Errors.memory, "Zig allocation", location)
+                    emit(Errors.state, "Zig error", location)
+                }
+            }
+        }
         is TextCall -> when (op) {
             TextOp.GET -> emit(Errors.arrayBounds, "string index", location)
             TextOp.PART -> emit(Errors.bounds, "substring", location)
-            TextOp.FROM_CHARS -> if (args.size > 1) emit(Errors.bounds, "character range", location)
+            TextOp.FROM_CHARS -> Unit
             TextOp.READ_UTF8, TextOp.WRITE_UTF8 -> emit(Errors.argument, "UTF-8 conversion", location)
             TextOp.DYNAMIC -> emit(Errors.state, "dynamic rendering", location)
             TextOp.PARSE -> {

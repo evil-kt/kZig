@@ -1,19 +1,11 @@
 package kotlin
 
-// Only the SDK linker can bind these six declarations to machine operations.
-internal external fun kzPop32(x: Int): Int
-internal external fun kzPop64(x: Long): Int
-internal external fun kzClz32(x: Int): Int
-internal external fun kzClz64(x: Long): Int
-internal external fun kzCtz32(x: Int): Int
-internal external fun kzCtz64(x: Long): Int
-
-public actual fun Int.countOneBits(): Int = kzPop32(this)
-public actual fun Long.countOneBits(): Int = kzPop64(this)
-public actual fun Int.countLeadingZeroBits(): Int = kzClz32(this)
-public actual fun Long.countLeadingZeroBits(): Int = kzClz64(this)
-public actual fun Int.countTrailingZeroBits(): Int = kzCtz32(this)
-public actual fun Long.countTrailingZeroBits(): Int = kzCtz64(this)
+public actual fun Int.countOneBits(): Int = zig.builtin.popCount(this)
+public actual fun Long.countOneBits(): Int = zig.builtin.popCount(this)
+public actual fun Int.countLeadingZeroBits(): Int = zig.builtin.clz(this)
+public actual fun Long.countLeadingZeroBits(): Int = zig.builtin.clz(this)
+public actual fun Int.countTrailingZeroBits(): Int = zig.builtin.ctz(this)
+public actual fun Long.countTrailingZeroBits(): Int = zig.builtin.ctz(this)
 
 public actual fun Int.takeHighestOneBit(): Int = if (this == 0) 0 else Int.MIN_VALUE ushr countLeadingZeroBits()
 public actual fun Long.takeHighestOneBit(): Long = if (this == 0L) 0L else Long.MIN_VALUE ushr countLeadingZeroBits()

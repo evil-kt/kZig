@@ -138,7 +138,7 @@ internal class DependencyResolver(
 
     private fun storage(type: KType?, stride: Boolean): String {
         val t = if (type is SequenceType) type.element else type
-        if (t == null || t is ExceptionType) return "unknown"
+        if (t == null || t is ExceptionType || t is OptionalType && t.payload is ExceptionType) return "unknown"
         val size = planner.size(t)
         val bytes = if (stride) "stride=$size" else "size=$size"
         return "$bytes align=${planner.alignment(t)} type=${representation(t)}"

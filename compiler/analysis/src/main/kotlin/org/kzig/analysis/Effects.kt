@@ -64,7 +64,30 @@ internal class EffectAnalyzer(val program: Program) {
     val backing = java.util.IdentityHashMap<Expression, BackingStores>()
     val functions = program.functions.associateBy { it.symbol }
     val results = functions.mapValuesTo(linkedMapOf()) { (_, fn) ->
-        if (fn.linkage != Linkage.EXTERNAL) Effects() else {
+        val zig = fn.zigImport
+        val transfers = zig?.transfers
+        if (zig != null && transfers != null) {
+            Effects(
+                escape = Escape.READ_ONLY, maySuspend = true,
+                reads = transfers.reads, writes = transfers.writes,
+                stores = transfers.stores.mapTo(linkedSetOf()) { (from, to) -> Store(from, to) },
+                returns = if (zig.copiesResult) emptySet() else transfers.retained,
+                retainedByResult = if (zig.copiesResult) transfers.retained else emptySet(),
+                freshResult = zig.copiesResult,
+                resultScopes = if (zig.copiesResult) setOf(AllocationOrigin.CURRENT) else emptySet(),
+            )
+        } else if (zig != null && zig.hasStorage) {
+            // Borrowed arguments are live only during the call. Array and text
+            // results are fresh copies. A checked pointer return keeps its owner.
+            Effects(
+                escape = if (zig.bundled) Escape.NONE else Escape.READ_ONLY,
+                reads = zig.parameters.indices.filterTo(linkedSetOf()) { zig.parameters[it].carriesStorage },
+                writes = zig.parameters.indices.filterTo(linkedSetOf()) { zig.parameters[it].writable },
+                returns = zig.aliases.toSet(), freshResult = zig.copiesResult,
+                resultScopes = if (zig.copiesResult) setOf(AllocationOrigin.CURRENT) else emptySet(),
+                maySuspend = !zig.bundled,
+            )
+        } else if (!fn.linkage.imported) Effects() else {
             val pointers = fn.parameters.indices.filter { fn.parameters[it].type is RefType || fn.parameters[it].cBuffer }.toSet()
             val writes = pointers.filterNot { fn.parameters[it].readOnly }.toSet()
             when {
@@ -79,7 +102,7 @@ internal class EffectAnalyzer(val program: Program) {
     fun analyze(): Program {
         val callers = mutableMapOf<String, MutableSet<Function>>()
         for (fn in program.functions) for (callee in fn.calls) callers.getOrPut(callee) { linkedSetOf() }.add(fn)
-        val queue = ArrayDeque(program.functions.filter { it.linkage != Linkage.EXTERNAL })
+        val queue = ArrayDeque(program.functions.filterNot { it.linkage.imported })
         val pending = queue.mapTo(mutableSetOf()) { it.symbol }
         while (queue.isNotEmpty()) {
             val fn = queue.removeFirst()
@@ -351,7 +374,9 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
                 reachable(origins[it])
             } else origins[it]
         }
-        val captures = effect.retainedByResult.flatMapTo(mutableSetOf()) { origins[it] }
+        val captures = effect.retainedByResult.flatMapTo(mutableSetOf()) {
+            if (target.zigImport?.transfers != null) reachable(origins[it]) else origins[it]
+        }
         effect.retainedScopes.forEach { captures += fresh(site, domain = contextual(it)) }
         if (effect.resultScopes.isEmpty()) result.addAll(captures)
         effect.resultScopes.forEach { result.add(fresh(site, captures, contextual(it), view = effect.returnsView)) }
@@ -445,9 +470,13 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
             }
             is Raise -> expression(value.throwable).also { failures += it }
             is NewException -> {
+                val message = value.message?.let(::expression).orEmpty()
                 value.format?.values?.forEach { expression(it) }
-                value.message?.let(::expression).orEmpty()
+                value.cause?.let { message + fresh(value, expression(it.value)) } ?: message
             }
+            is ExceptionCause -> expression(value.throwable).also { reads += parameters(it) }
+            is ExceptionView -> expression(value.throwable)
+            is ExceptionName -> { expression(value.throwable); emptySet() }
             is ExceptionMessage -> expression(value.throwable).let {
                 if (value.materializeAt == null) it else it + fresh(value)
             }
@@ -559,6 +588,14 @@ private class Flow(val analysis: EffectAnalyzer, val fn: Function) {
             is Convert -> expression(value.value)
             is Unary -> expression(value.value)
             is MachineCall -> { value.args.forEach(::expression); emptySet() }
+            is Projected -> {
+                value.args.forEach(::expression)
+                if (value.op == ZigOp.CLOSURE || value.op == ZigOp.INVOKE && value.args.first().type.zigClosure()) {
+                    suspend = true
+                    shared = true
+                }
+                emptySet()
+            }
             is Equal -> (expression(value.left) + expression(value.right)).also {
                 if (value.left.type is DynamicType && value.readsStorage(analysis.program)) reads += parameters(it)
             }

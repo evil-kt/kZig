@@ -2,6 +2,8 @@ package org.kzig.cli
 
 import org.kzig.core.CompilationTarget
 import org.kzig.core.GeneratedFile
+import org.kzig.core.ZigComptimeOptions
+import org.kzig.core.ZigOutput
 import org.kzig.driver.publishArtifacts
 import org.kzig.driver.prepareRuntime
 import java.io.IOException
@@ -10,7 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.*
 
-/** Only explicit native CLI commands launch tools. The compiler API remains in-process. */
+/** Build and link a direct application with the same target as its reflected Zig API. */
 internal class NativeBuild(val command: String) {
     private val toolHome = Path(System.getenv("KZIG_TOOLCHAIN_HOME") ?: ".kzig").toAbsolutePath()
     private var optimization: String? = null
@@ -20,6 +22,9 @@ internal class NativeBuild(val command: String) {
     private var compilerRt = false
     private var runtimeStats = command == "precompile-runtime"
     private val objects = mutableListOf<Path>()
+
+    fun comptimeOptions() = ZigComptimeOptions(optimization ?: "Debug", cpu, libc, pic,
+        ZigOutput.entries.firstOrNull { it.command == command } ?: ZigOutput.OBJECT)
 
     fun accept(arg: String, args: Iterator<String>): Boolean {
         when (arg) {
@@ -136,6 +141,9 @@ internal class NativeBuild(val command: String) {
         val scratch = Files.createTempDirectory("kzig-native-")
         try {
             val tree = treeFile?.toAbsolutePath() ?: run {
+                for (module in generated.filter { it.name.endsWith(".zig") }) {
+                    scratch.resolve(module.name).writeText(module.content)
+                }
                 val input = generated.single { it.name.endsWith(".kza") }
                 scratch.resolve(input.name).also { it.writeText(input.content) }
             }
@@ -199,7 +207,7 @@ internal class NativeBuild(val command: String) {
                 binary
             }
             if (!result.isRegularFile() || result.fileSize() == 0L) throw IOException("empty native artifact")
-            val companions = generated.filterNot { it.name.endsWith(".kza") }
+            val companions = generated.filterNot { it.name.endsWith(".kza") || it.name.endsWith(".zig") }
             checkNotNull(destination)
             publishArtifacts(destination.parent, companions, mapOf(destination.name to result))
             return 0

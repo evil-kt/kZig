@@ -49,6 +49,7 @@ internal class RepresentationCheck(private val program: Program) {
 
     private inner class Checker(val function: Function) : Walker() {
         private var site = function.location
+        private val directBorrows = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Expression, Boolean>())
 
         private fun invalid(at: SourceSpan, operation: String, reason: String): Nothing =
             throw CompilationError(Diagnostic(Stage.IR, "$operation: $reason", at))
@@ -61,6 +62,11 @@ internal class RepresentationCheck(private val program: Program) {
             if (input is RefType && target is RefType && input.value == target.value) return
             if (input is DynamicType && target is DynamicType) return
             if (input is ExceptionType && target is ExceptionType && input.extends(target)) return
+            if (input is OptionalType && target is OptionalType) {
+                val child = input.payload
+                val parent = target.payload
+                if (child is ExceptionType && parent is ExceptionType && child.extends(parent)) return
+            }
             if (input is SequenceType && target is SequenceType) {
                 val compatible = input.kind == target.kind || target.kind == SequenceKind.LIST ||
                     input.kind == SequenceKind.ARRAY_LIST && target.kind == SequenceKind.MUTABLE_LIST
@@ -140,7 +146,20 @@ internal class RepresentationCheck(private val program: Program) {
                     } }
                 }
                 is Unpack -> if (e.implicitReference) recoveries += function to e
-                is Call -> call(e.symbol, e.arguments, e.location, logical = e.logical)
+                is Projected -> if (e.op == ZigOp.INVOKE && (e.type is Scalar || (e.type as? ZigNative)?.hasAddress == false)) {
+                    directBorrows.add(e.args.first())
+                } else if (e.op == ZigOp.CALLBACK && e.args.isNotEmpty()) {
+                    if (e !in directBorrows) invalid(e.location, "Zig callback",
+                        "a capturing closure must be used in a synchronous Zig call with a non-borrowing result")
+                } else if (e.op == ZigOp.BORROW || e.op == ZigOp.BORROW_SLICE) {
+                    if (e !in directBorrows) invalid(e.location, "Zig borrow",
+                        "a pointer borrowed from Kotlin must be passed directly to a synchronous Zig call with a scalar result")
+                }
+                is Call -> {
+                    if (e.zig?.projected == true && (e.type is Scalar || (e.type as? ZigNative)?.hasAddress == false))
+                        directBorrows.addAll(e.arguments)
+                    call(e.symbol, e.arguments, e.location, logical = e.logical)
+                }
                 is VirtualCall -> e.targets.values.forEach { call(it, e.args, e.location, virtual = true) }
                 is Address -> when {
                     e.storage.projected() ->

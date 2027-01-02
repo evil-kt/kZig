@@ -1,0 +1,51 @@
+import kzig.Ref
+import zig.model.*
+import zig.ops.*
+
+const val FACTOR = 3
+fun main() {
+    val item = Item(code = Code.low, pos = Position(1))
+    val moved = shift(item, 2)
+    println(item.pos.y)
+    println(moved.pos.y)
+    println(moved.stamp)
+    println(value(moved.code))
+    println(pick(true).ordinal)
+    println(pick(false).name)
+    println(pack(Bits(5u, 8u)).a.toInt())
+    var p = Position(2, 4)
+    println(alias(Ref(p), Ref(p)))
+    println(p.x)
+    println(relocate(Ref(p), 12).value.y)
+    try { updateAndFail(Ref(p)) } catch (e: IllegalStateException) { println(p.x) }
+    set(Ref(p), Position(42, 24))
+    println(p.x)
+    println(identity(p).y)
+    println(infer(Code.high).name)
+    println(identity(12.5))
+    println(scale(14, FACTOR))
+    println(sizeOf<Position>().toInt())
+    println(choose(1, 27L, true))
+    println(reorder(3uL, intArrayOf(2, 4, 6))[0])
+    println(try { reorder(2uL, intArrayOf(1))[0] } catch (e: IllegalArgumentException) { -1 })
+    println(first(arrayOf(39, 40)))
+    println(first(intArrayOf(41, 42)))
+    println(first(doubleArrayOf(12.5)))
+    val values = intArrayOf(5, 9)
+    val snapshot = identity(values)
+    values[0] = 99
+    println(snapshot[0])
+    println(infer("hé"))
+    println(identity("ok"))
+    println(infer(values)[1])
+    println(size("你好"))
+    val flipped = swap(Duo(33, 44))
+    println(flipped.left)
+    println(swap(Duo(p, item.pos)).left.x)
+    println(p.total())
+    Ref(p).moveX(-2)
+    println(p.x)
+    println(p.moved(4).y)
+    println(Code.low.next().ordinal)
+    println(flipped.pickSide(false))
+}

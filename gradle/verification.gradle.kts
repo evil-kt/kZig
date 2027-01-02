@@ -31,11 +31,14 @@ val ast = registerVerification("checkZigAst", "tests/native/run.py", "--zig-ast"
 ast.configure { description = "Compare both Zig backends, replay native ASTs and execute the native suite" }
 val direct = registerVerification("checkZigDirect", "tests/native/run.py", "--zig-direct")
 val directCli = registerVerification("checkZigDirectCli", "tests/native/direct_build.py")
+val zigInterop = registerVerification("checkZigInterop", "tests/native/zig_interop.py")
+val zigProjections = registerVerification("checkZigProjections", "tests/native/zig_projections.py")
+zigInterop.configure { dependsOn(zigProjections) }
 val runtimeZir = registerVerification("checkRuntimeZir", "tests/native/runtime_cache.py")
 val driverInjection = registerVerification("checkDriverInjection", "tests/native/driver_injection.py")
 direct.configure {
     description = "Verify the standalone driver and run the native suite from indexed trees"
-    dependsOn(directCli, runtimeZir, driverInjection)
+    dependsOn(directCli, runtimeZir, driverInjection, zigInterop)
 }
 val directStress = registerVerification("checkZigDirectGcStress", "tests/native/run.py", "--zig-direct")
 directStress.configure {

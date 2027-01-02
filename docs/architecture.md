@@ -48,7 +48,7 @@ kZig/                                 目录结构
 └── settings.gradle.kts
 ```
 
-根项目只聚合构建。各模块保留自己的单元测试，共用样例放在测试数据目录。应用统一降级到结构化 Zig AST。直接构建将独立的 Runtime 模块交给 Zig 的 ZIR 缓存，查看模式可内联手写的 Runtime。独立编译器 API 与 `compile` 命令在 JVM 内完成。CLI 的[原生构建命令](direct.md)负责启动独立 Driver 和原版 Zig。
+根项目只聚合构建。各模块保留自己的单元测试，共用样例放在测试数据目录。应用统一降级到结构化 Zig AST。直接构建将独立的 Runtime 模块交给 Zig 的 ZIR 缓存，查看模式可内联手写的 Runtime。独立编译器 API 与 `compile` 命令通常在 JVM 内完成。[原生 Zig 类型投影](zig-projections.md)需要编译期求值时，前端调用本机 Zig 获取目标类型信息。CLI 的[原生构建命令](direct.md)负责启动独立 Driver 和原版 Zig。
 
 ### 依赖约束
 

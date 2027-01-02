@@ -466,3 +466,29 @@ test "a failed dense implicit root prevents an incomplete sweep and releases adm
     try equal(0, rt.snapshot().incomplete);
     try equal(1, (try rt.collect(null, null)).reclaimed);
 }
+
+test "typed persistent slots duplicate atomically and reject stale or mismatched keys" {
+    var rt = Shared.init(std.testing.allocator);
+    defer rt.deinit();
+    var thread: Shared.Thread = undefined;
+    rt.attach(&thread);
+    try thread.enter();
+    const node = try thread.make(Node, .{ .n = 42 });
+    const local = try thread.rootTyped(@intFromPtr(node), 101);
+    thread.leave();
+    thread.detach();
+
+    try fails(error.WrongType, rt.retainTyped(local, 202, 303));
+    try fails(error.WrongType, rt.releaseTyped(local, 202));
+    const persistent = try rt.retainTyped(local, 101, 202);
+    try rt.releaseTyped(local, 101);
+    const pin = try rt.retainTyped(persistent, 202, 202);
+    try equal(local.index, pin.index);
+    try fails(error.Expired, rt.releaseTyped(local, 101));
+    try rt.releaseTyped(persistent, 202);
+    try fails(error.Expired, rt.retainTyped(persistent, 202, 202));
+    try equal(0, (try rt.collect(null, null)).reclaimed);
+    try equal(42, node.n);
+    try rt.releaseTyped(pin, 202);
+    try equal(1, (try rt.collect(null, null)).reclaimed);
+}

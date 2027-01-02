@@ -33,7 +33,9 @@ internal fun <D : IrDeclarationWithName> expansion(
         else -> false
     }
     val parent = chain.lastOrNull() ?: return Expansion(decl, args, List(args.size) { emptySet() })
-    val formals = (parent.declaration as IrTypeParametersContainer).typeParameters
+    val own = (parent.declaration as IrTypeParametersContainer).typeParameters
+    val formals = if (parent.declaration is IrSimpleFunction && parent.args.size > own.size)
+        (parent.declaration.parent as? IrClass)?.typeParameters.orEmpty() + own else own
     fun mentions(t: IrType?, p: IrTypeParameter): Boolean = t?.classifierOrNull == p.symbol ||
         (t as? IrSimpleType)?.arguments?.any { mentions(it.typeOrNull, p) } == true
     val next = Expansion(decl, args, args.indices.map { i ->
@@ -287,6 +289,12 @@ internal class GenericRules(private val values: Set<String>) {
         return use
     }
 
+    fun permitsLowerBound(decl: IrDeclarationWithName, index: Int, name: String): Boolean {
+        val spec = declarations[decl]?.parameters?.getOrNull(index) ?: return true
+        val lower = lowerTypes[spec] ?: return true
+        return lower.fullName() == "kotlin.Nothing" || lower.lineage().any { it.fullName() == name }
+    }
+
     private fun observe(decl: IrDeclarationWithName, generic: GenericDeclaration, arguments: List<KType>, at: SourceSpan): GenericUse {
         return uses.getOrPut(generic to arguments) {
             val parameters = (decl as IrTypeParametersContainer).typeParameters
@@ -307,7 +315,7 @@ internal class GenericRules(private val values: Set<String>) {
                             TextType -> "kotlin.String"
                             else -> base.name
                         }
-                        if (lower.lineage().none { it.fullName() == target }) fail("@LowerBound(${lower.fullName()})")
+                        if (!permitsLowerBound(decl, i, target)) fail("@LowerBound(${lower.fullName()})")
                     }
                 }
             }

@@ -42,7 +42,7 @@ class CorpusTest {
             "data class Recursive(val item: Recursive)\nfun f(x: Recursive) = kzig.Ref(x)",
             "fun invalid(x: List<*>) = x.size",
             "fun unsupported() = java.util.UUID.randomUUID()",
-            "class X(val y:Int) { val z get() = y }",
+            "class X(val y:Int) { val z by lazy { y } }",
             "class A(val n: Int)\nfun bad(x: kzig.Ref<A>) = x as kzig.ReadOnlyRef<Any>",
         )
         for (text in examples) {

@@ -1,0 +1,60 @@
+id	owner	kind	parameters	signature	upstream_path	upstream_line
+E235	Error	constructor		constructor Error.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	10
+E235	Error	constructor	String?	constructor Error.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	11
+E235	Error	constructor	String?,Throwable?	constructor Error.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	12
+E235	Error	constructor	Throwable?	constructor Error.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	13
+E236	Exception	constructor		constructor Exception.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	17
+E236	Exception	constructor	String?	constructor Exception.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	18
+E236	Exception	constructor	String?,Throwable?	constructor Exception.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	19
+E236	Exception	constructor	Throwable?	constructor Exception.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	20
+E237	RuntimeException	constructor		constructor RuntimeException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	24
+E237	RuntimeException	constructor	String?	constructor RuntimeException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	25
+E237	RuntimeException	constructor	String?,Throwable?	constructor RuntimeException.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	26
+E237	RuntimeException	constructor	Throwable?	constructor RuntimeException.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	27
+E238	IllegalArgumentException	constructor		constructor IllegalArgumentException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	31
+E238	IllegalArgumentException	constructor	String?	constructor IllegalArgumentException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	32
+E238	IllegalArgumentException	constructor	String?,Throwable?	constructor IllegalArgumentException.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	33
+E238	IllegalArgumentException	constructor	Throwable?	constructor IllegalArgumentException.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	34
+E239	IllegalStateException	constructor		constructor IllegalStateException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	38
+E239	IllegalStateException	constructor	String?	constructor IllegalStateException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	39
+E239	IllegalStateException	constructor	String?,Throwable?	constructor IllegalStateException.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	40
+E239	IllegalStateException	constructor	Throwable?	constructor IllegalStateException.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	41
+E240	IndexOutOfBoundsException	constructor		constructor IndexOutOfBoundsException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	45
+E240	IndexOutOfBoundsException	constructor	String?	constructor IndexOutOfBoundsException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	46
+E241	ConcurrentModificationException	constructor		constructor ConcurrentModificationException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	50
+E241	ConcurrentModificationException	constructor	String?	constructor ConcurrentModificationException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	51
+E241	ConcurrentModificationException	constructor	String?,Throwable?	constructor ConcurrentModificationException.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	52
+E241	ConcurrentModificationException	constructor	Throwable?	constructor ConcurrentModificationException.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	53
+E242	UnsupportedOperationException	constructor		constructor UnsupportedOperationException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	57
+E242	UnsupportedOperationException	constructor	String?	constructor UnsupportedOperationException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	58
+E242	UnsupportedOperationException	constructor	String?,Throwable?	constructor UnsupportedOperationException.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	59
+E242	UnsupportedOperationException	constructor	Throwable?	constructor UnsupportedOperationException.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	60
+E243	NumberFormatException	constructor		constructor NumberFormatException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	64
+E243	NumberFormatException	constructor	String?	constructor NumberFormatException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	65
+E244	NullPointerException	constructor		constructor NullPointerException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	69
+E244	NullPointerException	constructor	String?	constructor NullPointerException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	70
+E245	ClassCastException	constructor		constructor ClassCastException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	74
+E245	ClassCastException	constructor	String?	constructor ClassCastException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	75
+E246	AssertionError	constructor		constructor AssertionError.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	79
+E246	AssertionError	constructor	Any?	constructor AssertionError.<init>(Any?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	80
+E246	AssertionError	constructor	String?,Throwable?	constructor AssertionError.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	83
+E247	NoSuchElementException	constructor		constructor NoSuchElementException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	87
+E247	NoSuchElementException	constructor	String?	constructor NoSuchElementException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	88
+E248	ArithmeticException	constructor		constructor ArithmeticException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	93
+E248	ArithmeticException	constructor	String?	constructor ArithmeticException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	94
+E249	NoWhenBranchMatchedException	constructor		constructor NoWhenBranchMatchedException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	100
+E249	NoWhenBranchMatchedException	constructor	String?	constructor NoWhenBranchMatchedException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	101
+E249	NoWhenBranchMatchedException	constructor	String?,Throwable?	constructor NoWhenBranchMatchedException.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	102
+E249	NoWhenBranchMatchedException	constructor	Throwable?	constructor NoWhenBranchMatchedException.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	103
+E250	UninitializedPropertyAccessException	constructor		constructor UninitializedPropertyAccessException.<init>()	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	109
+E250	UninitializedPropertyAccessException	constructor	String?	constructor UninitializedPropertyAccessException.<init>(String?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	110
+E250	UninitializedPropertyAccessException	constructor	String?,Throwable?	constructor UninitializedPropertyAccessException.<init>(String?, Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	111
+E250	UninitializedPropertyAccessException	constructor	Throwable?	constructor UninitializedPropertyAccessException.<init>(Throwable?)	libraries/stdlib/common/src/kotlin/ExceptionsH.kt	112
+E468	Throwable	val		val Throwable.message: String?	libraries/stdlib/src/kotlin/Throwable.kt	16
+E468	Throwable	val		val Throwable.cause: Throwable?	libraries/stdlib/src/kotlin/Throwable.kt	17
+E468	Throwable	constructor		constructor Throwable.<init>()	libraries/stdlib/src/kotlin/Throwable.kt	19
+E468	Throwable	constructor	String?	constructor Throwable.<init>(String?)	libraries/stdlib/src/kotlin/Throwable.kt	20
+E468	Throwable	constructor	Throwable?	constructor Throwable.<init>(Throwable?)	libraries/stdlib/src/kotlin/Throwable.kt	21
+E468	Throwable	constructor	String?,Throwable?	constructor Throwable.<init>(String?, Throwable?)	libraries/stdlib/src/kotlin/Throwable.kt	22
+E727	OutOfMemoryError	constructor		constructor OutOfMemoryError.<init>()	libraries/stdlib/native-wasm/src/kotlin/Exceptions.kt	9
+E727	OutOfMemoryError	constructor	String?	constructor OutOfMemoryError.<init>(String?)	libraries/stdlib/native-wasm/src/kotlin/Exceptions.kt	10

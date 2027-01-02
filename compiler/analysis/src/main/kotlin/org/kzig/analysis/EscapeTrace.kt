@@ -24,7 +24,7 @@ fun Program.escapeTraces(): Map<String, EscapeTrace> {
             paths[fn.symbol] = EscapeTrace(listOf(TraceStep(fn.sourceName, site, why)))
             queue.addLast(fn.symbol)
         }
-        if (fn.linkage == Linkage.EXTERNAL) {
+        if (fn.linkage.imported) {
             terminal(grade, fn.location, if (fn.noEscape) "external @NoEscape" else "unverified external call")
             continue
         }

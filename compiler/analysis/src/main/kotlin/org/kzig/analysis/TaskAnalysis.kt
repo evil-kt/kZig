@@ -12,6 +12,7 @@ internal fun checkTasks(program: Program) {
         )
         val seen = mutableSetOf<RecordType>()
         fun forbidden(type: KType): Boolean = when (type) {
+            is ZigNative -> true
             is RefType, is DynamicType, is ExceptionType -> true
             is SequenceType -> forbidden(type.element)
             is OptionalType -> forbidden(type.payload)

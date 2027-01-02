@@ -45,6 +45,8 @@ internal fun equality(type: KType, a: Z, b: Z, identity: Boolean, ieee: Boolean 
             val right = b.group().dot("has")
             ZIf(left.op("and", right), inner, left.eq(right)).group()
         }
+        type is ZigNative && type.kind == NativeKind.ARRAY ->
+            invoke("@import", string("std")).dot("mem").call("eql", id("u8"), nativeBytes(a), nativeBytes(b))
         type is RecordType && type.enumeration -> compare("ordinal")
         type is RecordType && type.identity && (identity || !type.data) -> compare("bits")
         type.floating && !ieee -> canonicalBits(type, a).eq(canonicalBits(type, b)).group()
@@ -61,7 +63,14 @@ internal fun equality(type: KType, a: Z, b: Z, identity: Boolean, ieee: Boolean 
 private fun fold64(bits: Z): Z = cast("i32", invoke("@bitCast", cast("u32",
     invoke("@truncate", bits.op("^", bits.op(">>", num(32)).group())))))
 
+private fun nativeBytes(value: Z) =
+    invoke("@import", string("std")).dot("mem").call("asBytes", value.group().addr())
+
 internal fun hashCodeOf(type: KType, value: Z): Z = when (type) {
+    is ZigNative -> when (type.kind) {
+        NativeKind.POINTER, NativeKind.FUNCTION -> fold64(invoke("@intFromPtr", value))
+        else -> fold64(invoke("@import", string("std")).dot("hash").dot("Wyhash").call("hash", num(0), nativeBytes(value)))
+    }
     Scalar.BOOL -> ZIf(value, cast("i32", num(1231)), cast("i32", num(1237))).group()
     Scalar.UBYTE -> cast("i32", cast("i8", invoke("@bitCast", value)))
     Scalar.USHORT -> cast("i32", cast("i16", invoke("@bitCast", value)))
@@ -91,6 +100,7 @@ internal fun Program.recordDefinition(record: RecordType): List<Z> = buildList {
     val members = buildList<Z> {
         if (layout.physical.isEmpty()) add(FieldDecl("kzt_empty", id("u8"), num(0)))
         for (field in layout.physical) add(FieldDecl(name(field.name), ty(field.type)))
+        if (!record.zigHandle()) kotlinClasses[record]?.let { addAll(kotlinFunctions(it.members, grouped = true)) }
         if (record.identity) add(Binding(false, name("kzig.type"), null,
             id("kzt_type_table").at(num(tag(record))), public = true))
     }

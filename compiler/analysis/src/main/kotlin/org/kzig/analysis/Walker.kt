@@ -29,7 +29,14 @@ internal open class Walker {
     open fun expression(e: Expression) {
         when (e) {
             is EmptyBox, is Literal, is IntTable, is IntegerLiteral, is BooleanLiteral, is Read, UnitValue -> Unit
-            is NewException -> { e.message?.let(::expression); e.format?.values?.forEach(::expression) }
+            is NewException -> {
+                e.message?.let(::expression)
+                e.format?.values?.forEach(::expression)
+                e.cause?.let { expression(it.value) }
+            }
+            is ExceptionCause -> expression(e.throwable)
+            is ExceptionView -> expression(e.throwable)
+            is ExceptionName -> expression(e.throwable)
             is ExceptionMessage -> expression(e.throwable)
             is Print -> expression(e.text)
             is MonotonicNanos -> Unit
@@ -52,6 +59,7 @@ internal open class Walker {
             is Binary -> { expression(e.left); expression(e.right) }
             is Unary -> expression(e.value)
             is MachineCall -> e.args.forEach(::expression)
+            is Projected -> e.args.forEach(::expression)
             is Choice -> e.arms.forEach { (test, then) -> expression(test); expression(then) }
             is Block -> { statements(e.statements); expression(e.value) }
             is Exit -> statement(e.statement)

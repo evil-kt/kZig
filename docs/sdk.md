@@ -46,10 +46,12 @@ Gradle 插件在 `kzig { sdk.set("core") }` 中配置。若传入自建 KLIB，�
 | 范围 | 统计与含义 |
 |---|---|
 | 公共层 | 从 `commonMain` 选取 957 项原始非 expect 顶层声明，另有 10 项调整辅助函数路径或循环写法，两个从 `AbstractList.Companion` 提取的检查函数独立计算。 |
-| K2 配对 | 362 项。355 项来自 `commonMain`，5 项来自非 JVM 共享层，Native/Wasm 和 Native/WASI 各有 1 项。 |
-| 实现来源 | 227 个上游 actual 直接复用，3 个上游 actual 更改了范围检查函数的调用位置，132 个来自 [kZig 源码](../sdk/core/src/actual/kotlin)。 |
-| 原目标层清单 | 542 项中配对 331 项，含 P0 的 71 项和 P1 的 260 项。另有 31 个配对属于共享层已覆盖的契约。余下 211 项中，25 项有部分编译器支持。 |
-| KLIB 目录 | 1,392 个 Kotlin 函数、访问器和表读取入口，另有 68 个签名受限的底层操作和一个编译器映射的异常类。符号选择按需进行。 |
+| K2 配对 | 364 项。其中 355 项来自 `commonMain`，5 项来自非 JVM 共享层，3 项来自 Native/Wasm，1 项来自 Native/WASI。 |
+| 实现来源 | 227 个上游 actual 直接复用，3 个上游 actual 更改了范围检查函数的调用位置，134 个来自 [kZig 源码](../sdk/core/src/actual/kotlin)。 |
+| 原目标层清单 | 542 项中配对 333 项，含 P0 的 73 项和 P1 的 260 项。另有 31 个配对属于共享层已覆盖的契约。余下 209 项中，27 项有部分编译器支持。 |
+| KLIB 目录 | 1,394 个 Kotlin 函数、访问器和表读取入口，另有 67 个 Zig 数值签名、一个 UTF-16 切片签名和一个编译器映射的异常类。符号选择按需进行。 |
+
+**Zig 调用。** [整数位操作](../sdk/core/src/actual/kotlin/Numbers.kt)、[浮点位转换](../sdk/core/src/actual/kotlin/Floating.kt)和[数学函数](../sdk/core/src/actual/kotlin/math/Machine.kt)与应用使用同一套[透明调用机制](zig-interop.md)。例如 `Int.countOneBits()` 调用 `zig.builtin.popCount(this)`，后端直接生成 `@popCount`。Core 的 `--dump-sdk` 与索引将这些底层签名标记为 `primitive`，位置指向 KLIB 内的 `zig-api/`。[字符数组转换](../sdk/core/src/actual/kotlin/text/Strings.kt)也调用普通的 [Zig 函数](../runtime/zig/utf16.zig) `zig.utf16.range`。签名扫描器从 Zig 源码读取输入、返回切片和错误通道。该函数检查范围，通用的切片返回逻辑将结果复制到当前内存域，保留未配对的 UTF-16 码元。Core 源码不再手写 `external fun`。
 
 **数值。** 支持有符号和无符号整型的转换、位运算、比较、除余、常用数学函数与整数进制解析。浮点保留数值相等和泛型相等的区别。`UShort` 与 `Char` 同为 16 位，在字符串转换时区分数字与字符。无符号数的 C ABI 使用相应宽度的 `uintN_t`。`minOf`、`maxOf` 支持基本数值、多参数、字符串，以及具体的非泛型类所实现的 `Comparable<Self>`。自定义比较器接口仍待接入。
 
@@ -58,6 +60,17 @@ Gradle 插件在 `kzig { sdk.set("core") }` 中配置。若传入自建 KLIB，�
 **文本。** String 和基于 String 的 CharSequence 按 UTF-16 码元索引。支持正反向搜索、截取、替换、重复和去除首尾字符。字符映射、数字与字母分类采用上游共享表，表是静态只读数据。主机 JDK 的字符分类可能随版本变化。验证同时保存主机 JDK 与相同上游 Kotlin 代码的差异。整数与字符转换的错误类型有测试覆盖，个别平台错误消息沿用 kZig 文本。
 
 **内存与异常。** 内联函数和回调的局部返回保留 `finally`。SDK 中由字面量和至多三个数值或字符读取组成的异常消息按值携带参数，读取消息时在当前作用域生成文本。异常越过 Arena 时不保存指向其内部的字符串。上游 `OutOfMemoryError` 类已接入内建错误编号 10，编译器核对父类和构造函数。普通用户代码的逃逸检查不变。严格模式下对外部托管内存的访问仍受限制。该机制没有把任意字符串或对象变为可跨区域传递的值。
+
+<a id="throwables"></a>
+
+## 异常与断言
+
+[上游成员清单](../sdk/core/upstream/throwables.tsv)按 Kotlin 2.5.0 声明记录了 18 个异常类的 57 个构造函数和 `Throwable.message`、`Throwable.cause` 两个属性。[差分测试](../tests/sdk/exceptions.py)从这份清单生成各重载的调用，再检查消息、原因、捕获和身份。编译器直接实现的成员单独计数，不重复计入 KLIB 函数或 K2 配对。
+
+- [断言声明](../sdk/core/src/common/nativeWasm/Assertions.kt)来自上游 Native/Wasm 共享层。[两个 actual](../sdk/core/src/actual/kotlin/Assertions.kt)在所有优化模式下启用断言。条件只求值一次，失败时才执行消息回调。回调自己抛出的异常直接传播。对照 JVM 时显式传入 `-ea`。
+- `AssertionError` 属于 `Error` 分支。新增错误编号 19、20、21 分别对应断言失败、显式构造的未初始化属性访问异常和并发修改异常。编译器尚未为所有属性和迭代器自动插入对应检查。
+- [原因链](../runtime/exception/cause.zig)保留原始异常的身份编号、消息、已有堆栈和上一级原因。非空链接在当前内存域分配，GC 按普通对象扫描。显式空原因不分配链接。构造器的参数按原顺序求值，`Throwable(cause)` 使用原因的字符串表示，`Throwable(message, cause)` 保留给定消息，包括空值。内建异常名称采用 Kotlin 包名。
+- [未捕获异常](../tests/sdk/Uncaught.kt)逐级打印原因链和可选的抛出位置。当前只在抛出和传播时记录有界调用位置，不支持覆盖异常属性、自定义初始化逻辑和 `addSuppressed`、`suppressedExceptions`。原因链不放宽 Arena 的生命周期检查。
 
 ## 自定义 Core
 

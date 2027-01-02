@@ -11,7 +11,7 @@ fun analyze(program: Program, options: CompilerOptions, prepared: FunctionPlanne
     val summaries = prepared?.summaries ?: planner.validateArguments(program.genericUses)
     val verified = RepresentationCheck(program.copy(genericSummaries = summaries)).run()
     for (signature in program.functions) {
-        if (signature.entry || signature.linkage == Linkage.INTERNAL) continue
+        if (signature.entry || !signature.linkage.cAbi) continue
         for (slot in signature.parameters) {
             val at = slot.source ?: signature.location
             if (slot.cBuffer) {
@@ -29,6 +29,7 @@ fun analyze(program: Program, options: CompilerOptions, prepared: FunctionPlanne
     val profile = options.profile
     val placed = if (profile.optimizeTemporaries && !profile.gcStress) Placement(checked).optimize() else checked
     val selected = Capabilities(placed, profile).select().planProjectedMethods()
+    selected.validateNativeEntries()
     return Specializations(selected, grouping).select(options.dumpAnalysis || options.emitIndex)
 }
 
@@ -38,6 +39,7 @@ private fun requireC(type: KType, at: SourceSpan, parameter: Boolean = false) {
         return requireC(type.value, at)
     }
     val message = when (type) {
+        is ZigNative -> if (type.isCPointer) return else "unsupported native type in C ABI: ${type.name}"
         is RecordType -> when {
             type.enumeration -> "enum $type has no C ABI, pass an explicit integer"
             type.cLayout -> return

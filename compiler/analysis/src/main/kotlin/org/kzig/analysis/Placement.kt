@@ -69,6 +69,7 @@ internal class Placement(private val program: Program) {
         override fun expression(e: Expression) {
             when (e) {
                 is Region, is Manual, is LocalGc, is Shared, is Synchronized, is ParallelInt, is ReadLine, is Raise, is Try, is Address, is VirtualCall -> barrier = true
+                is Projected -> if (e.op == ZigOp.CLOSURE || e.type.zigClosure()) barrier = true
                 is Read -> escaped += aliases[e.slot] ?: e.slot
                 is GetField -> if (e.receiver is Read) return
                 is Construct -> if (e.type.identity) allocations++

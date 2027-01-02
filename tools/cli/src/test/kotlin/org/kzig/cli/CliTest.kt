@@ -250,6 +250,29 @@ class CliTest {
         assertEquals(data.resolve("expected/sample.zig").readText(), output.readText())
     }
 
+    @Test fun zigModulesArePublishedWithTheApplicationAndInputsAreProtected() {
+        val src = root.resolve("inputs").createDirectory()
+        val module = src.resolve("numbers.zig")
+        val impl = "pub fn answer() i32 { return 42; }"
+        module.writeText(impl)
+        val kt = src.resolve("App.kt")
+        kt.writeText("import zig.numbers.answer\n@kzig.CExport fun result() = answer()")
+        val target = root.resolve("out/app.zig")
+        assertEquals(0, run("compile", src.toString(), "-o", target.toString()), stderr.toString())
+        val companion = target.parent.listDirectoryEntries("kzig_import_*.zig").single()
+        assertContains(target.readText(), """@import("${companion.name}").answer()""")
+        assertEquals(impl, companion.readText())
+        assertEquals(1, run("compile", kt.toString(), module.toString(), "-o", module.toString()))
+        assertContains(stderr.toString(), "replace a Zig source")
+        assertEquals(impl, module.readText())
+        val before = target.readText()
+        module.writeText("pub fn answer() bool { return true; }")
+        kt.writeText("fun test(): Int = zig.numbers.answer()")
+        assertEquals(1, run("compile", src.toString(), "-o", target.toString()))
+        assertEquals(before, target.readText())
+        assertEquals(impl, companion.readText())
+    }
+
     @Test fun headerAndSourcePublishedTogether() {
         val folder = root.resolve("bundle").createDirectory()
         val source = folder.resolve("main.zig")

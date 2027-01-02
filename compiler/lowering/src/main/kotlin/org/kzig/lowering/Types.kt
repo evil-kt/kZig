@@ -28,6 +28,7 @@ internal class Types(
     private val sources: Map<String, SourceInput>,
     private val values: Set<String>,
     private val modules: ModuleGraph,
+    private val zigExports: Set<String> = emptySet(),
 ) {
     val rules = GenericRules(values)
     private val expanding = mutableListOf<Expansion<IrClass>>()
@@ -35,6 +36,7 @@ internal class Types(
         private set
     val declarations = linkedMapOf<IrClass, RecordType>()
     private val properties = mutableMapOf<IrProperty, Field>()
+    val packageFields = linkedMapOf<IrProperty, Slot>()
     val initialized = mutableMapOf<RecordType, IrClass>()
     private val fieldDeclarations = mutableMapOf<Field, IrProperty>()
     private val interfaces = mutableMapOf<IrClass, DynamicType>()
@@ -46,6 +48,9 @@ internal class Types(
     val exceptions = mutableListOf<ExceptionType>()
     private val exceptionalClasses = mutableMapOf<IrClass, ExceptionType>()
     val exceptionMessages = mutableMapOf<ExceptionType, String>()
+    fun isThrowable(klass: IrClass): Boolean =
+        klass in exceptionalClasses || ThrowableTypes.builtin(klass.fqNameWhenAvailable?.asString()) != null
+
     private fun exceptionClass(klass: IrClass): ExceptionType? {
         val fq = klass.fqNameWhenAvailable?.asString() ?: return null
         ThrowableTypes.builtin(fq)?.let { return it }
@@ -65,14 +70,18 @@ internal class Types(
         val parentInit = (ctor.body as? IrBlockBody)?.statements?.filterIsInstance<IrDelegatingConstructorCall>()?.singleOrNull()
             ?: source.fail(klass, "expected throwable delegation")
         val arguments = parentInit.arguments.filterNotNull()
-        val parameter = ctor.parameters.singleOrNull()
+        val parameters = ctor.parameters
         val literal = (arguments.singleOrNull() as? IrConst)?.value as? String
+        val forwards = parameters.isNotEmpty() && arguments.size == parameters.size &&
+            arguments.zip(parameters).all { (arg, parameter) -> (arg as? IrGetValue)?.symbol == parameter.symbol }
+        val message = parameters.firstOrNull()?.type?.makeNotNull()?.isString() == true
+        val cause = parameters.lastOrNull()?.type?.classOrNull?.owner?.let(::isThrowable) == true
         when {
             ctor.parameters.isEmpty() && arguments.isEmpty() -> exceptionMessages[parent]?.let { exceptionMessages[type] = it }
             ctor.parameters.isEmpty() && literal != null -> exceptionMessages[type] = literal
-            parameter != null && (arguments.singleOrNull() as? IrGetValue)?.symbol == parameter.symbol &&
-                parameter.type.makeNotNull().isString() -> Unit
-            else -> source.fail(klass, "throwable constructor must forward one String or supply a fixed message")
+            forwards && parameters.size == 1 && (message || cause) -> Unit
+            forwards && parameters.size == 2 && message && cause -> Unit
+            else -> source.fail(klass, "throwable constructor must forward a message and/or cause, or supply a fixed message")
         }
         exceptionalClasses[klass] = type
         exceptions += type
@@ -91,6 +100,9 @@ internal class Types(
     var typeArguments: Map<IrTypeParameter, KType> = emptyMap()
 
     fun sourceOf(declaration: IrDeclaration): SourceInput? = sources[declaration.fileOrNull?.fileEntry?.name]
+    fun nativeDeclaration(klass: IrClass): ZigDeclaration? =
+        modules.zigHeaders[sourceOf(klass)]?.takeIf { it.projected }?.declarations?.get(klass.name.asString())
+
     fun allRecords(): List<RecordType> = declarations.values + generics.values + atomics.values + enums.values + iterators.values
     fun interfaceOf(klass: IrClass): DynamicType? = interfaces[klass]
     fun generalize(type: KType): KType = if (type.byReference || type is DynamicType) {
@@ -106,16 +118,17 @@ internal class Types(
         diagnostics = sdkDiagnostics(files.filter { sources[it.fileEntry.name]?.module == STDLIB_MODULE })
         for (file in files) {
             val source = sources.getValue(file.fileEntry.name)
-            if (source.module == "<builtins>") continue
+            if (source.module == "<builtins>" || modules.zigHeaders[source]?.projected == true) continue
             for (decl in file.declarations) when (decl) {
-                is IrSimpleFunction -> rules.declare(decl, source)
+                is IrSimpleFunction -> if (source !in modules.zigHeaders) rules.declare(decl, source)
                 is IrProperty -> if (decl.marked("Inline")) source.fail(decl, "@Inline requires a member field")
             }
             for (klass in file.declarations.filterIsInstance<IrClass>().sortedBy { it.startOffset }) {
                 if (klass.kind == ClassKind.ANNOTATION_CLASS || exceptionClass(klass) != null) continue
+                val zig = modules.zigHeaders[source]?.declarations?.get(klass.name.asString())
                 rules.checkClass(klass, source)
                 if (klass.kind == ClassKind.ENUM_CLASS) {
-                    enums[klass] = enumShape(klass, source, names)
+                    enums[klass] = enumShape(klass, source, names).also { it.zigDeclaration = zig }
                     continue
                 }
                 if (klass.kind == ClassKind.INTERFACE) {
@@ -134,7 +147,7 @@ internal class Types(
                 declarations[klass] = RecordType(
                     name, fq, identity, klass.isData, source.at(klass), klass.hasAnnotation(FqName("kzig.CStruct")),
                     mustAuto = klass.marked("MustAuto"), bounds = klass.limits(source),
-                )
+                ).also { it.zigDeclaration = zig }
             }
         }
         for ((klass, record) in declarations) collectFields(klass, record)
@@ -163,29 +176,33 @@ internal class Types(
             }
             parentInterfaces(superType.classOrNull!!.owner)
         }
-        val ctor = klass.primaryConstructor ?: source.fail(klass, "expected a primary constructor in $record")
-        val fields = klass.declarations.filterIsInstance<IrProperty>().filterNot { it.isFakeOverride }
-        val parameters = ctor.parameters.filter { it.kind == IrParameterKind.Regular }
+        val ctor = klass.primaryConstructor
+        if (ctor == null && klass.constructors.none()) source.fail(klass, "missing constructor in $record")
+        val fields = klass.declarations.filterIsInstance<IrProperty>().filterNot {
+            it.isFakeOverride || record.zigDeclaration?.openTag != null && it.backingField == null
+        }
+        val parameters = ctor?.parameters.orEmpty().filter { it.kind == IrParameterKind.Regular }
         for (property in fields.sortedBy { it.startOffset }) {
+            if (property.isLateinit || property.isDelegated) source.fail(property, "unsupported deferred property in $record")
             val storage = property.backingField
-            if (storage == null || property.getter?.origin != IrDeclarationOrigin.DEFAULT_PROPERTY_ACCESSOR ||
-                property.setter?.let { it.origin != IrDeclarationOrigin.DEFAULT_PROPERTY_ACCESSOR } == true ||
-                property.isLateinit || property.isDelegated
-            ) source.fail(property, "unsupported accessor or deferred property in $record")
+            if (storage == null) {
+                if (property.getter?.customAccessor() == true) continue
+                source.fail(property, "missing backing storage for ${property.name}")
+            }
             val initializer = storage.initializer?.expression as? IrGetValue
             val primary = initializer?.origin == IrStatementOrigin.INITIALIZE_PROPERTY_FROM_PARAMETER
             val type = resolve(storage.type, source, property)
-            if (type == Scalar.UNIT || type == Scalar.NEVER || type is ExceptionType) source.fail(property, "invalid field type $type")
+            if (type == Scalar.UNIT || type == Scalar.NEVER || type is ExceptionType ||
+                type is OptionalType && type.payload is ExceptionType) source.fail(property, "invalid field type $type")
             val field = Field(property.name.asString(), type, property.isVar, source.at(property), primary,
                 rules.inlineDepth(klass, property, source))
             fieldDeclarations[field] = property
             if (klass.typeParameters.isEmpty()) properties[property] = field
             record.fields += field
         }
-        val needsInitialization = klass.declarations.any { it is IrAnonymousInitializer } ||
+        val needsInitialization = ctor == null || klass.declarations.any { it is IrAnonymousInitializer } ||
             record.fields.any { !it.primary } || parameters.size != record.fields.size
         if (needsInitialization) {
-            if (klass.typeParameters.isNotEmpty()) source.fail(klass, "generic classes require primary constructor fields")
             initialized[record] = klass
         }
     }
@@ -202,12 +219,23 @@ internal class Types(
         modules.check(access, input.at(target), target, name)
     }
 
-    fun field(target: IrSimpleFunction): Field? = target.correspondingPropertySymbol?.owner?.let(properties::get)
+    fun field(target: IrSimpleFunction): Field? = if (target.customAccessor()) null else
+        target.correspondingPropertySymbol?.owner?.let(properties::get)
 
-    private fun instance(klass: IrClass, args: List<KType>, raw: IrSimpleType, from: SourceInput, at: IrElement): RecordType {
+    fun erasedArguments(formals: List<IrTypeParameter>, args: List<KType>): List<KType> =
+        args.mapIndexed { i, type ->
+            if (formals[i].marked("Erased")) ANY.also { usesDynamic = true } else type
+        }
+
+    fun exportedInstance(klass: IrClass, args: List<KType>, source: SourceInput): RecordType {
+        val use = rules.use(klass, args, source.at(klass), List(args.size) { null }, emptyMap())
+        return instance(klass, erasedArguments(klass.typeParameters, args), null, source, klass).also { use?.record = it }
+    }
+
+    private fun instance(klass: IrClass, args: List<KType>, raw: IrSimpleType?, from: SourceInput, at: IrElement): RecordType {
         val key = klass to args
         generics[key]?.let { return it }
-        val step = expansion(klass, args, raw.arguments.map { it.typeOrNull }, expanding, from, at)
+        val step = expansion(klass, args, raw?.arguments?.map { it.typeOrNull } ?: List(args.size) { null }, expanding, from, at)
         val fq = klass.fqNameWhenAvailable!!.asString()
         val name = unique("K_" + fq.replace('.', '_') + args.joinToString("_", "_") { it.name.replace('.', '_') }, names)
         val pair = fq == "kotlin.Pair"
@@ -217,6 +245,8 @@ internal class Types(
             !pair && (!klass.isData && !klass.isValue && fq !in values || klass.hasAnnotation(FqName("kzig.IdentityClass"))),
             pair || klass.isData, if (pair) from.at(at) else source.at(klass), klass.hasAnnotation(FqName("kzig.CStruct")),
             mustAuto = klass.marked("MustAuto"), bounds = klass.limits(source), arguments = args)
+        record.zigDeclaration = modules.zigHeaders[source]?.declarations?.get(klass.name.asString())
+        if (record.zigDeclaration != null) for (arg in args) checkZigArgument(arg, from, at)
         generics[key] = record
         if (pair) {
             record.fields += Field("first", args[0], false, record.source)
@@ -252,7 +282,7 @@ internal class Types(
     private fun nullable(inner: KType, source: SourceInput, at: IrElement): KType = when {
         inner is RecordType && inner.identity || inner is DynamicType -> inner
         inner is Scalar && inner.bytes > 0 || inner == TextType || inner is RecordType ||
-            inner is SequenceType -> OptionalType(inner)
+            inner is SequenceType || inner is ExceptionType -> OptionalType(inner)
         else -> source.fail(at, "unsupported nullable type $inner")
     }
 
@@ -275,6 +305,7 @@ internal class Types(
             }
         }
         type.classOrNull?.owner?.let { checkDeclaration(it, source.at(at), it.name.asString()) }
+        projection(type, source, at)?.let { return it }
         if (type.isNullable()) {
             val identity = declarations[type.classOrNull?.owner]
             if (identity?.identity == true) return identity
@@ -362,11 +393,15 @@ internal class Types(
                         resolve(arg.typeOrNull ?: source.fail(at, "unsupported star projection"), source, at)
                     }
                     val use = rules.use(klass, actual, source.at(at), type.arguments.map { it.typeOrNull }, typeArguments)
+                    // Zig factories distinguish concrete object types even when Kotlin
+                    // would ordinarily share an erased representation.
+                    val exported = zigExports.isNotEmpty() && klass.fileOrNull?.packageFqName?.asString() in zigExports &&
+                        sourceOf(klass)?.module == "main"
                     val args = actual.mapIndexed { i, arg ->
                         when (use?.declaration?.parameters?.get(i)?.policy) {
                             RepresentationPolicy.SPECIALIZED -> arg
                             RepresentationPolicy.ERASED -> ANY.also { usesDynamic = true }
-                            else -> generalize(arg)
+                            else -> if (exported) arg else generalize(arg)
                         }
                     }
                     instance(klass, args, type, source, at).also { use?.record = it }

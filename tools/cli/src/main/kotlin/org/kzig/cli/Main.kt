@@ -10,8 +10,8 @@ import java.nio.file.Path
 import kotlin.io.path.*
 import kotlin.system.exitProcess
 
-private const val HELP = """Usage: kzig compile <file.kt|folder>... [-o file.zig|folder] [--dump-fir] [--dump-ir]
-       kzig build-obj|build-lib|build-exe|emit-bc <file.kt|folder|file.kza>... -o FILE [-O MODE]
+private const val HELP = """Usage: kzig compile <file.kt|file.zig|folder>... [-o file.zig|folder] [--dump-fir] [--dump-ir]
+       kzig build-obj|build-lib|build-exe|emit-bc <file.kt|file.zig|folder|file.kza>... -o FILE [-O MODE]
        kzig precompile-runtime <file.kza>  Populate the selected Runtime ZIR cache without compiling the application.
        kzig stdlib [source-root] [-o core.klib] [--dump-sdk]
   Native commands use kzig-driver and Zig 0.17.1. Run the bundled share/kzig/ast/prepare.py first.
@@ -27,6 +27,9 @@ private const val HELP = """Usage: kzig compile <file.kt|folder>... [-o file.zig
   --dump-sdk    Show the SDK fingerprint and selected source signatures.
   --next        Compile an independent program in this JVM. Each job needs -o.
                 Options reset between jobs. Stop at the first failure.
+  Zig sources    Import pub fn from math.zig as zig.math.*. Use -o to publish companion files.
+  --zig-export PACKAGE  Publish public Kotlin declarations as kotlin.PACKAGE in the Zig module. Repeatable.
+  --zig-specialize PACKAGE.NAME=TYPE,...  Select a concrete generic instance for a Zig export. Repeatable.
   --dep NAME=PATH  Compile a source dependency (file or directory). Repeatable.
   -o PATH       Atomically replace PATH after successful compilation.
                 Without -o, write source to stdout unless a dump is requested.
@@ -170,6 +173,8 @@ internal fun runCli(
         var dumpIr = false
         var cache: String? = null
         val inputs = mutableListOf<Path>()
+        val zigExports = linkedSetOf<String>()
+        val zigSpecializations = linkedMapOf<String, MutableList<List<String>>>()
         val libraries = linkedMapOf<String, Path>()
         val arguments = args.drop(1).iterator()
         while (arguments.hasNext()) {
@@ -179,6 +184,18 @@ internal fun runCli(
                     require(output == null && arguments.hasNext()) { "expected one output path after -o" }
                     output = Path(arguments.next())
                     require(!output.name.endsWith(".kt")) { "expected an output path or directory" }
+                }
+                "--zig-export" -> {
+                    require(arguments.hasNext()) { "expected a Kotlin package after --zig-export" }
+                    zigExports += arguments.next()
+                }
+                "--zig-specialize" -> {
+                    require(arguments.hasNext()) { "expected --zig-specialize PACKAGE.NAME=TYPE,..." }
+                    val value = arguments.next()
+                    val key = value.substringBefore('=')
+                    val tuple = value.substringAfter('=', "").split(',').map(String::trim)
+                    require('.' in key && tuple.none { it.isEmpty() }) { "expected --zig-specialize PACKAGE.NAME=TYPE,..." }
+                    zigSpecializations.getOrPut(key) { mutableListOf() }.add(tuple)
                 }
                 "--dep" -> {
                     require(arguments.hasNext()) { "expected --dep NAME=PATH" }
@@ -281,19 +298,20 @@ internal fun runCli(
             if (!output.name.endsWith(suffix)) output = output.resolve("main$suffix")
         }
         val indexDirectory = if (index) output?.toAbsolutePath()?.parent else null
-        val sources = readSources(inputs, "main", indexDirectory) + libraries.flatMap { (module, path) ->
-            readSources(listOf(path), module, indexDirectory)
+        val sources = readSources(inputs, "main", indexDirectory, output) + libraries.flatMap { (module, path) ->
+            readSources(listOf(path), module, indexDirectory, output)
         }
         val outputName = if (native != null) requireNotNull(output).nameWithoutExtension + ".kza" else output?.name ?: "main$suffix"
         val options = CompilerOptions(
             dumpFir, dumpIr, outputName, emitHeader = header,
             cacheDirectory = cache, dumpLayout = dumpLayout, defaultCStruct = defaultCStruct, dumpAnalysis = dumpAnalysis,
             dumpCapabilities = dumpCapabilities, emitIndex = index, profile = profile,
-            coreLibrary = coreLibrary, dumpSdk = dumpSdk,
+            coreLibrary = coreLibrary, dumpSdk = dumpSdk, zigExports = zigExports, zigSpecializations = zigSpecializations,
             trackGenericDependencies = trackGenerics, profileGenerics = profileGenerics,
             analyzeRegions = analyzeRegions, profileRegions = profileRegions,
             partialSpecialization = partialSpecialization,
             zigBackend = zigBackend ?: ZigBackend.SOURCE,
+            zigComptime = native?.comptimeOptions() ?: ZigComptimeOptions(),
         )
         val result = compiler.compile(CompilationRequest(sources, options, mapOf("main" to libraries.keys)))
         result.cacheEvents.forEach { err.println("kzig: cache $it") }
@@ -307,6 +325,7 @@ internal fun runCli(
         if (output != null) {
             publish(output.toAbsolutePath().parent, result.outputs)
         } else if (result.dumps.isEmpty()) {
+            require(result.outputs.size == 1) { "Zig file imports require -o to write the application and its modules" }
             out.print(result.outputs.single().content)
         }
         0

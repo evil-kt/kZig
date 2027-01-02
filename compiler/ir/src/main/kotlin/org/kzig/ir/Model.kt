@@ -5,6 +5,34 @@ import org.kzig.core.Profile
 import org.kzig.core.MachineOp
 
 /** Transient decisions consumed by the emitter. No serialization contract. */
+data class KotlinEntry(
+    val name: String, val symbol: String, val nullability: HandleNullability,
+    val arguments: List<KType> = emptyList(),
+    val declaration: Int = 0,
+    val defaults: Int = 0,
+    /** Concrete identities of erased class arguments (-1 for the result). */
+    val views: Map<Int, List<KType>> = emptyMap(),
+)
+
+fun List<KotlinEntry>.hasOverloads() =
+    groupBy { it.name }.values.any { variants -> variants.any { it.declaration != variants.first().declaration } }
+
+data class KotlinClass(
+    val name: String, val record: RecordType, val members: List<KotlinEntry>,
+    val arguments: List<KType> = record.arguments,
+)
+
+data class KotlinModule(
+    val functions: List<KotlinEntry>, val classes: List<KotlinClass>,
+    val constants: Map<String, String> = emptyMap(),
+) {
+    val entries = functions + classes.flatMap { it.members }
+}
+
+/** Identity objects share kzt_Ref storage with their nullable view. Keep
+ * the Kotlin signature's nullability at the public handle boundary. */
+data class HandleNullability(val parameters: Set<Int>, val result: Boolean)
+
 data class Program(
     val functions: List<PhysicalFunction>,
     val records: List<RecordType> = emptyList(),
@@ -41,6 +69,8 @@ data class Program(
     val specializationRegions: RegionReport? = null,
     val regionSelection: RegionSelection? = null,
     val extractedRegions: List<ExtractedRegion>? = null,
+    val kotlinModules: Map<String, KotlinModule> = emptyMap(),
+    val packageFields: List<Let> = emptyList(),
 ) {
     /** One closed-program namespace. Record IDs also identify typed global
      * roots. A scalar box and a record with identical bytes remain distinct. */
@@ -55,10 +85,12 @@ data class Program(
         records.flatMap { it.interfaces }.distinct().sortedBy { it.name }
             .withIndex().associate { (index, type) -> type to (index + 1) }
     }
+    val kotlinEntries by lazy { kotlinModules.values.flatMap { it.entries }.mapTo(linkedSetOf()) { it.symbol } }
+    val kotlinClasses by lazy { kotlinModules.values.flatMap { it.classes }.associateBy { it.record } }
     val entry: Function? get() = functions.singleOrNull { it.entry }
     val bySymbol by lazy { functions.associateBy { it.symbol } }
     val traces: Boolean get() = profile.stackTraces && throwing.isNotEmpty()
-    val sharedGc: Boolean get() = "shared" in capabilities
+    val sharedGc: Boolean get() = "shared" in capabilities || "managed-exports" in capabilities || "zig-closures" in capabilities
     val localGc: Boolean get() = "local-gc" in capabilities || sharedGc
     val throwing: Set<String> by lazy {
         val users = functions.filter { it.mayFail || it.allocates }.mapTo(mutableSetOf()) { it.symbol }
@@ -76,7 +108,9 @@ data class Program(
         users
     }
 }
-enum class Linkage { EXPORT, EXTERNAL, INTERNAL }
+enum class Linkage(val imported: Boolean, val cAbi: Boolean) {
+    EXPORT(false, true), EXTERNAL(true, true), INTERNAL(false, false), ZIG(true, false),
+}
 
 
 /** Non-generic functions are also physical. Keep the short spelling inside existing passes. */
@@ -110,6 +144,11 @@ data class PhysicalFunction(
     /** Post-substitution signature, including templates supplied by the SDK. */
     val genericArguments: List<KType> = emptyList(),
     val extracted: ExtractedRegion? = null,
+    val zigImport: org.kzig.core.ZigImport? = null,
+    /** Lexical slots supplied by a scoped callback or an owned closure environment. */
+    val captures: List<Slot> = emptyList(),
+    val cLambda: Boolean = false,
+    val persistentCallback: Boolean = false,
 )
 
 /** Slots use identity so an inner binding cannot overwrite its shadowed name. */
@@ -123,6 +162,7 @@ class Slot(val name: String, val type: KType, val mutable: Boolean = false, val 
     var cBuffer = false
     var addressTaken = false
     var promoted = false
+    var closureCell = false
     var refSource: Expression? = null
     var read = false
     var written = false
@@ -178,6 +218,7 @@ data object UnitValue : Expression { override val type = Scalar.UNIT }
 data class Call(
     private val requested: String, val arguments: List<Expression>, override val type: KType, val location: SourceSpan,
     val logical: LogicalFunction? = null,
+    val zig: org.kzig.core.ZigImport? = null,
 ) : Expression {
     /** Effects and lifetime checks follow the physical graph. The call boundary
      * retains the nominal argument and result types for checking and repacking. */

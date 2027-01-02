@@ -35,6 +35,28 @@ class ConsumerTest {
         .withArguments(listOf(task, "--configuration-cache", "--max-workers=2", "--offline",
             "--no-watch-fs", "--no-build-cache", "--info") + options)
 
+    @Test fun zigBodyChangesReplaceOnlyOwnedImportFiles() {
+        folder.resolve("settings.gradle").writeText("rootProject.name = 'zig-imports'")
+        folder.resolve("build.gradle").writeText("plugins { id 'org.kzig' }\nkzig { useKlibCache = true }")
+        val sources = folder.resolve("src/main/kzig").apply { mkdirs() }
+        sources.resolve("Main.kt").writeText("@kzig.CExport fun run(x: Int) = zig.math.scale(x)")
+        val zig = sources.resolve("math.zig")
+        val output = folder.resolve("build/generated/kzig")
+        fun build(factor: Int): File {
+            zig.writeText("pub fn scale(x: i32) i32 { return x *% $factor; }")
+            val result = consumer(folder, "compileKZig").build()
+            assertEquals(TaskOutcome.SUCCESS, result.task(":compileKZig")?.outcome)
+            val imported = output.listFiles()!!.single { it.name.startsWith("kzig_import_") }
+            assertContains(output.resolve("main.zig").readText(), imported.name)
+            assertEquals(zig.readText(), imported.readText())
+            return imported
+        }
+        val old = build(3)
+        val current = build(4)
+        assertNotEquals(old, current)
+        assertFalse(old.exists())
+    }
+
     @Test fun normalizedAxesAreTaskInputs() {
         val source = folder.resolve("src/main/kzig/Main.kt")
         source.parentFile.mkdirs()

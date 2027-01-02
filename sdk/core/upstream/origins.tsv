@@ -1582,6 +1582,8 @@ actual/shared/_UppercaseMappings.kt	42	libraries/stdlib/native-wasm/src/generate
 actual/shared/_UppercaseMappings.kt	59	libraries/stdlib/native-wasm/src/generated/_UppercaseMappings.kt	57	helper	fun uppercaseCodePoint(Int): Int
 actual/shared/_UppercaseMappings.kt	70	libraries/stdlib/native-wasm/src/generated/_UppercaseMappings.kt	68	helper	fun Char.uppercaseCharImpl(): Char
 actual/shared/_WhitespaceChars.kt	20	libraries/stdlib/native-wasm/src/generated/_WhitespaceChars.kt	17	actual	fun isWhitespaceImpl(Int): Boolean
+common/nativeWasm/Assertions.kt	14	libraries/stdlib/native-wasm/src/kotlin/Assertions.kt	13	expect	fun assert(Boolean)
+common/nativeWasm/Assertions.kt	19	libraries/stdlib/native-wasm/src/kotlin/Assertions.kt	18	expect	fun assert(Boolean, () -> Any)
 common/nativeWasm/Exceptions.kt	10	libraries/stdlib/native-wasm/src/kotlin/Exceptions.kt	8	expect	class OutOfMemoryError
 actual/shared/Arrays.kt	10	libraries/stdlib/native-wasm/src/kotlin/collections/Arrays.kt	14	helper	fun checkCopyOfRangeArguments(Int, Int, Int)
 actual/shared/Collections.kt	18	libraries/stdlib/native-wasm/src/kotlin/collections/Collections.kt	108	actual	fun checkIndexOverflow(Int): Int

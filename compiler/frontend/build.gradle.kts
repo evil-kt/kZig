@@ -22,6 +22,13 @@ tasks.processResources {
         include("LICENSE.txt", "NOTICE.txt", "COPYRIGHT.txt")
         into("kzig/bootstrap/kotlin")
     }
+    from(rootProject.layout.projectDirectory.dir("runtime/zig")) {
+        include("*.zig")
+        into("kzig/zig")
+    }
+    from(rootProject.file("runtime/stdlib/zig_closure.zig")) {
+        into("kzig")
+    }
     from(klibBuiltins) {
         into("kzig")
         rename { "kotlin.klib" }

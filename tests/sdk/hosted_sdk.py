@@ -25,12 +25,7 @@ def exercise(modes=("Debug","ReleaseFast")):
         check("kotlin.text.trim" in cold and "kotlin.text.toLongOrNull" in cold,"missing text implementation")
     (folder/"bindings.txt").write_text(cold)
     index=json.loads((folder/"lines.kzig.json").read_text())
-    (folder/"Uncaught.kt").write_text("""import kzig.*
-fun main(args: Array<String>) {
-    val n = args[0].toInt()
-    println(arena(strict = true) { n.coerceIn(12, -9) })
-}
-""")
+    (folder/"Uncaught.kt").write_text((ROOT/"tests/sdk/Uncaught.kt").read_text())
     run(KZIG,"compile","Uncaught.kt","--sdk=std","--stack-traces","--gc-stress","-o","uncaught.zig",cwd=folder)
     for mode in modes:
         run(ZIG,"build-exe","lines.zig","-j2","-O",mode,"-femit-bin="+mode,cwd=folder)
@@ -41,6 +36,10 @@ fun main(args: Array<String>) {
         run(ZIG,"build-exe","uncaught.zig","-j2","-O",mode,"-femit-bin="+str(program),cwd=folder)
         message=run(program,"7",cwd=folder,stderr=True,reject="maximum -9 is less than minimum 12.")
         check("Uncaught.kt:" in message and "_Ranges.kt:" in message, "missing source or SDK trace")
+        check("uncaught kZig exception 19 (AssertionError) — outer" in message and
+              message.count("Caused by: ") == 2 and
+              0 <= message.find("Caused by: 5 (IllegalStateException) — middle") <
+              message.find("Caused by: 4 (IllegalArgumentException)"), message)
         (folder/(mode+"-exception.txt")).write_text(message)
         print("PASS",mode,"hosted input, Unicode and uncaught SDK exception")
     return dict(sources=len(index["sdkBindings"]),comparisons_per_mode=len(CASES)+1)

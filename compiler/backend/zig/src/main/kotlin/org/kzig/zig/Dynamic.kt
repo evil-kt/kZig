@@ -3,7 +3,8 @@ package org.kzig.zig
 import org.kzig.ir.*
 import org.kzig.zig.ZigNode.*
 
-internal fun Program.tag(target: KType): Int = typeIds[target] ?: error("missing runtime type ID for $target")
+internal fun Program.tag(target: KType): Int =
+    typeIds[if (target is ExceptionType) ThrowableTypes.throwable else target] ?: error("missing runtime type ID for $target")
 internal fun Program.typeTable(): List<Z> = buildList {
     val values = mutableListOf<Z>(fields("id" to num(0), "kind" to tag("none")))
     for ((t, index) in typeIds) {
@@ -43,7 +44,7 @@ private fun SequenceType.accepts(actual: SequenceType) = element == actual.eleme
     else -> kind == actual.kind
 }
 
-private fun Program.test(target: KType, value: Z): Z {
+private fun AstBody.dynamicTest(target: KType, value: Z): Z = with(program) {
     if (target == ANY) return value.group().dot("ref").dot("bits").ne(num(0)).group()
     val typeId = value.group().call("typeId")
     if (target is DynamicType) return invoke("kzt_implements", typeId, num(interfaceIds[target] ?: 0))
@@ -51,7 +52,9 @@ private fun Program.test(target: KType, value: Z): Z {
         val tags = sequenceTypes.filter { target.accepts(it) }.map { num(tag(it)) }
         if (tags.size > 1) return Switch(typeId, listOf(Case(tags, null, bool(true)), arm(null, bool(false)))).group()
     }
-    return typeId.eq(num(tag(target))).group()
+    val correctBox = typeId.eq(num(tag(target))).group()
+    if (target !is ExceptionType || target == ThrowableTypes.throwable) return correctBox
+    return correctBox.op("and", flow.matches(unpack(target, value).group().dot("code"), target)).group()
 }
 
 internal fun Program.dynamicHelpers(): List<Z> = buildList {
@@ -62,12 +65,12 @@ internal fun Program.dynamicHelpers(): List<Z> = buildList {
     val right = b.dot("ref").dot("bits")
     val same = ZIf(left.eq(right), ret(bool(true)))
     val absent = ZIf(left.eq(num(0)).op("or", right.eq(num(0))), ret(bool(false)))
-    val enums = dynamicTypes.filterIsInstance<RecordType>().filter { it.enumeration }.map { num(tag(it)) }
+    val identities = dynamicTypes.filter { it is RecordType && it.enumeration || it is ExceptionType }.map { num(tag(it)) }
     add(ZFn("", "kzt_identical", params, id("bool"), ZBlock(buildList {
         add(same)
-        if (enums.isEmpty()) add(ret(bool(false))) else {
+        if (identities.isEmpty()) add(ret(bool(false))) else {
             add(absent)
-            add(ret(Switch(a.call("typeId"), listOf(Case(enums, null, invoke("kzt_equal", a, b)), arm(null, bool(false))))))
+            add(ret(Switch(a.call("typeId"), listOf(Case(identities, null, invoke("kzt_equal", a, b)), arm(null, bool(false))))))
         }
     })))
     val equal = dynamicTypes.map { t -> arm(num(tag(t)), equality(t, unpack(t, a), unpack(t, b), false)) }
@@ -102,6 +105,17 @@ internal fun AstBody.pack(e: Pack): Z {
 
 internal fun AstBody.unpack(e: Unpack): Z {
     if (e.provenReference) return expression(e.value).group().dot("ref")
+    val failureType = e.target as? ExceptionType
+    if (failureType != null && e.value.type !is DynamicType) return ordered(listOf(e.value), true) { (input) ->
+        val nullable = e.value.type is OptionalType
+        val failure = if (nullable) input.dot("payload") else input
+        val none = ty(e.type).dot("none")
+        val matched = if (e.type is OptionalType) ty(e.type).call("some", failure) else failure
+        val mismatch = if (e.mode == CastMode.SAFE) none else flow.fault(ThrowableTypes.cast)
+        val checked = ZIf(flow.matches(failure.dot("code"), failureType), matched, mismatch).group()
+        if (nullable) ZIf(input.dot("has"), checked,
+            if (e.mode == CastMode.REQUIRED) flow.fault(ThrowableTypes.nullPointer) else none).group() else checked
+    }
     return ordered(listOf(e.value), true) { (obj) ->
         val target = e.target
         val selected = if (target is DynamicType) obj else program.unpack(target, obj)
@@ -114,16 +128,20 @@ internal fun AstBody.unpack(e: Unpack): Z {
             CastMode.NULLABLE -> ZIf(empty, none, flow.fault(ThrowableTypes.cast)).group()
             CastMode.REQUIRED -> ZIf(empty, flow.fault(ThrowableTypes.nullPointer), flow.fault(ThrowableTypes.cast)).group()
         }
-        ZIf(program.test(target, obj), cast, failure).group()
+        ZIf(dynamicTest(target, obj), cast, failure).group()
     }
 }
 
 internal fun AstBody.typeTest(e: TypeTest): Z {
     val source = e.value.type
-    if (source is ExceptionType && e.target is ExceptionType)
-        return ordered(listOf(e.value), true) { (obj) -> flow.matches(obj.dot("code"), e.target as ExceptionType) }
+    if ((source is ExceptionType || source is OptionalType && source.payload is ExceptionType) && e.target is ExceptionType)
+        return ordered(listOf(e.value), true) { (obj) ->
+            val failure = if (source is OptionalType) obj.dot("payload") else obj
+            val match = flow.matches(failure.dot("code"), e.target as ExceptionType)
+            if (source is OptionalType) ZIf(obj.dot("has"), match, bool(e.acceptsNull)).group() else match
+        }
     if (source is DynamicType) return ordered(listOf(e.value), true) { (obj) ->
-        val test = program.test(e.target, obj)
+        val test = dynamicTest(e.target, obj)
         if (e.acceptsNull) obj.dot("ref").dot("bits").eq(num(0)).op("or", test).group() else test
     }
     val actual = (source as? OptionalType)?.payload ?: source

@@ -110,14 +110,6 @@ pub const kzt_Text = extern struct {
         return owned(allocator, try allocator.dupe(u16, seq.items[0..seq.meta.len]));
     }
 
-    pub fn fromCharRange(seq: anytype, allocator: kzt_std.mem.Allocator, start: i32, count: i32) !kzt_Text {
-        if (start < 0 or count < 0) return error.Bounds;
-        const begin: usize = @intCast(start);
-        const n: usize = @intCast(count);
-        if (begin > seq.meta.len or n > seq.meta.len - begin) return error.Bounds;
-        return owned(allocator, try allocator.dupe(u16, seq.items[begin..][0..n]));
-    }
-
     pub fn scalar(value: anytype, allocator: kzt_std.mem.Allocator) !kzt_Text {
         if (@TypeOf(value) == u16) return owned(allocator, try allocator.dupe(u16, &.{value}));
         var buf: [64]u8 = undefined;

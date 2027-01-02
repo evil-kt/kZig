@@ -149,18 +149,18 @@ E192	commonMain	P1	kotlin.comparisons	common/generated/_Comparisons.kt	312	upstr
 E193	commonMain	P1	kotlin.comparisons	common/generated/_Comparisons.kt	320	upstream	actual/native/_ComparisonsNative.kt	441	fun minOf(Double, vararg Double): Double
 E206	commonMain	P0	kotlin	common/kotlin/ArrayIntrinsics.kt	14	kzig	actual/kotlin/Arrays.kt	10	fun <reified T> emptyArray(): Array<T>
 E220	commonMain	P0	kotlin	common/kotlin/CharCode.kt	34	upstream	actual/native/CharCode.kt	17	fun Char(UShort): Char
-E283	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	17	kzig	actual/kotlin/Floating.kt	16	fun Double.isNaN(): Boolean
-E284	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	23	kzig	actual/kotlin/Floating.kt	15	fun Float.isNaN(): Boolean
-E285	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	28	kzig	actual/kotlin/Floating.kt	20	fun Double.isInfinite(): Boolean
-E286	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	33	kzig	actual/kotlin/Floating.kt	19	fun Float.isInfinite(): Boolean
-E287	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	38	kzig	actual/kotlin/Floating.kt	18	fun Double.isFinite(): Boolean
-E288	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	43	kzig	actual/kotlin/Floating.kt	17	fun Float.isFinite(): Boolean
-E289	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	50	kzig	actual/kotlin/Floating.kt	13	fun Double.toBits(): Long
-E290	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	58	kzig	actual/kotlin/Floating.kt	9	fun Double.toRawBits(): Long
-E291	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	64	kzig	actual/kotlin/Floating.kt	11	fun Double.Companion.fromBits(Long): Double
-E292	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	71	kzig	actual/kotlin/Floating.kt	12	fun Float.toBits(): Int
-E293	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	79	kzig	actual/kotlin/Floating.kt	8	fun Float.toRawBits(): Int
-E294	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	85	kzig	actual/kotlin/Floating.kt	10	fun Float.Companion.fromBits(Int): Float
+E283	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	17	kzig	actual/kotlin/Floating.kt	11	fun Double.isNaN(): Boolean
+E284	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	23	kzig	actual/kotlin/Floating.kt	10	fun Float.isNaN(): Boolean
+E285	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	28	kzig	actual/kotlin/Floating.kt	15	fun Double.isInfinite(): Boolean
+E286	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	33	kzig	actual/kotlin/Floating.kt	14	fun Float.isInfinite(): Boolean
+E287	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	38	kzig	actual/kotlin/Floating.kt	13	fun Double.isFinite(): Boolean
+E288	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	43	kzig	actual/kotlin/Floating.kt	12	fun Float.isFinite(): Boolean
+E289	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	50	kzig	actual/kotlin/Floating.kt	8	fun Double.toBits(): Long
+E290	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	58	kzig	actual/kotlin/Floating.kt	4	fun Double.toRawBits(): Long
+E291	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	64	kzig	actual/kotlin/Floating.kt	6	fun Double.Companion.fromBits(Long): Double
+E292	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	71	kzig	actual/kotlin/Floating.kt	7	fun Float.toBits(): Int
+E293	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	79	kzig	actual/kotlin/Floating.kt	3	fun Float.toRawBits(): Int
+E294	commonMain	P0	kotlin	common/kotlin/KotlinH.kt	85	kzig	actual/kotlin/Floating.kt	5	fun Float.Companion.fromBits(Int): Float
 E298	commonMain	P0	kotlin	common/kotlin/Library.kt	14	upstream	actual/native/String.kt	16	fun Any?.toString(): String
 E299	commonMain	P0	kotlin	common/kotlin/Library.kt	20	upstream	actual/native/String.kt	12	fun String?.plus(Any?): String
 E300	commonMain	P0	kotlin	common/kotlin/Library.kt	28	kzig	actual/kotlin/Arrays.kt	8	fun <reified T> arrayOfNulls(Int): Array<T?>
@@ -173,98 +173,98 @@ E306	commonMain	P0	kotlin	common/kotlin/Library.kt	70	upstream	actual/native/Arr
 E307	commonMain	P0	kotlin	common/kotlin/Library.kt	77	upstream	actual/native/ArrayIntrinsics.kt	57	fun shortArrayOf(vararg Short): ShortArray
 E308	commonMain	P0	kotlin	common/kotlin/Library.kt	84	upstream	actual/native/ArrayIntrinsics.kt	65	fun byteArrayOf(vararg Byte): ByteArray
 E309	commonMain	P0	kotlin	common/kotlin/Library.kt	91	upstream	actual/native/ArrayIntrinsics.kt	73	fun booleanArrayOf(vararg Boolean): BooleanArray
-E312	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	49	kzig	actual/kotlin/math/Machine.kt	5	fun sin(Double): Double
-E313	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	60	kzig	actual/kotlin/math/Machine.kt	7	fun cos(Double): Double
-E314	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	71	kzig	actual/kotlin/math/Machine.kt	9	fun tan(Double): Double
-E315	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	83	kzig	actual/kotlin/math/Machine.kt	11	fun asin(Double): Double
-E316	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	95	kzig	actual/kotlin/math/Machine.kt	13	fun acos(Double): Double
-E317	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	107	kzig	actual/kotlin/math/Machine.kt	15	fun atan(Double): Double
-E318	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	134	kzig	actual/kotlin/math/Machine.kt	53	fun atan2(Double, Double): Double
-E319	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	145	kzig	actual/kotlin/math/Machine.kt	17	fun sinh(Double): Double
-E320	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	155	kzig	actual/kotlin/math/Machine.kt	19	fun cosh(Double): Double
-E321	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	166	kzig	actual/kotlin/math/Machine.kt	21	fun tanh(Double): Double
-E322	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	179	kzig	actual/kotlin/math/Machine.kt	23	fun asinh(Double): Double
-E323	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	192	kzig	actual/kotlin/math/Machine.kt	25	fun acosh(Double): Double
-E324	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	206	kzig	actual/kotlin/math/Machine.kt	27	fun atanh(Double): Double
-E325	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	218	kzig	actual/kotlin/math/Machine.kt	55	fun hypot(Double, Double): Double
-E326	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	231	kzig	actual/kotlin/math/Machine.kt	29	fun sqrt(Double): Double
-E327	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	244	kzig	actual/kotlin/math/Machine.kt	31	fun exp(Double): Double
-E328	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	261	kzig	actual/kotlin/math/Machine.kt	33	fun expm1(Double): Double
-E329	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	278	kzig	actual/kotlin/math/CoreMath.kt	17	fun log(Double, Double): Double
-E330	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	292	kzig	actual/kotlin/math/Machine.kt	35	fun ln(Double): Double
-E331	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	302	kzig	actual/kotlin/math/Machine.kt	37	fun log10(Double): Double
-E332	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	312	kzig	actual/kotlin/math/Machine.kt	39	fun log2(Double): Double
-E333	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	331	kzig	actual/kotlin/math/Machine.kt	41	fun ln1p(Double): Double
-E334	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	345	kzig	actual/kotlin/math/Machine.kt	43	fun ceil(Double): Double
-E335	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	359	kzig	actual/kotlin/math/Machine.kt	45	fun floor(Double): Double
-E336	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	373	kzig	actual/kotlin/math/Machine.kt	47	fun truncate(Double): Double
-E337	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	385	kzig	actual/kotlin/math/CoreMath.kt	37	fun round(Double): Double
-E338	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	397	kzig	actual/kotlin/math/Machine.kt	49	fun abs(Double): Double
+E312	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	49	kzig	actual/kotlin/math/Machine.kt	4	fun sin(Double): Double
+E313	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	60	kzig	actual/kotlin/math/Machine.kt	5	fun cos(Double): Double
+E314	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	71	kzig	actual/kotlin/math/Machine.kt	6	fun tan(Double): Double
+E315	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	83	kzig	actual/kotlin/math/Machine.kt	7	fun asin(Double): Double
+E316	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	95	kzig	actual/kotlin/math/Machine.kt	8	fun acos(Double): Double
+E317	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	107	kzig	actual/kotlin/math/Machine.kt	9	fun atan(Double): Double
+E318	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	134	kzig	actual/kotlin/math/Machine.kt	28	fun atan2(Double, Double): Double
+E319	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	145	kzig	actual/kotlin/math/Machine.kt	10	fun sinh(Double): Double
+E320	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	155	kzig	actual/kotlin/math/Machine.kt	11	fun cosh(Double): Double
+E321	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	166	kzig	actual/kotlin/math/Machine.kt	12	fun tanh(Double): Double
+E322	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	179	kzig	actual/kotlin/math/Machine.kt	13	fun asinh(Double): Double
+E323	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	192	kzig	actual/kotlin/math/Machine.kt	14	fun acosh(Double): Double
+E324	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	206	kzig	actual/kotlin/math/Machine.kt	15	fun atanh(Double): Double
+E325	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	218	kzig	actual/kotlin/math/Machine.kt	29	fun hypot(Double, Double): Double
+E326	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	231	kzig	actual/kotlin/math/Machine.kt	16	fun sqrt(Double): Double
+E327	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	244	kzig	actual/kotlin/math/Machine.kt	17	fun exp(Double): Double
+E328	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	261	kzig	actual/kotlin/math/Machine.kt	18	fun expm1(Double): Double
+E329	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	278	kzig	actual/kotlin/math/CoreMath.kt	15	fun log(Double, Double): Double
+E330	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	292	kzig	actual/kotlin/math/Machine.kt	19	fun ln(Double): Double
+E331	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	302	kzig	actual/kotlin/math/Machine.kt	20	fun log10(Double): Double
+E332	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	312	kzig	actual/kotlin/math/Machine.kt	21	fun log2(Double): Double
+E333	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	331	kzig	actual/kotlin/math/Machine.kt	22	fun ln1p(Double): Double
+E334	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	345	kzig	actual/kotlin/math/Machine.kt	23	fun ceil(Double): Double
+E335	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	359	kzig	actual/kotlin/math/Machine.kt	24	fun floor(Double): Double
+E336	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	373	kzig	actual/kotlin/math/Machine.kt	25	fun truncate(Double): Double
+E337	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	385	kzig	actual/kotlin/math/CoreMath.kt	35	fun round(Double): Double
+E338	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	397	kzig	actual/kotlin/math/Machine.kt	26	fun abs(Double): Double
 E339	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	412	upstream	actual/shared/math.kt	24	fun sign(Double): Double
-E340	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	422	kzig	actual/kotlin/math/CoreMath.kt	12	fun min(Double, Double): Double
-E341	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	432	kzig	actual/kotlin/math/CoreMath.kt	13	fun max(Double, Double): Double
-E342	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	447	kzig	actual/kotlin/math/Machine.kt	51	fun cbrt(Double): Double
-E343	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	463	kzig	actual/kotlin/math/CoreMath.kt	21	fun Double.pow(Double): Double
-E344	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	473	kzig	actual/kotlin/math/CoreMath.kt	23	fun Double.pow(Int): Double
-E345	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	485	kzig	actual/kotlin/math/CoreMath.kt	9	val Double.absoluteValue: Double
+E340	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	422	kzig	actual/kotlin/math/CoreMath.kt	10	fun min(Double, Double): Double
+E341	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	432	kzig	actual/kotlin/math/CoreMath.kt	11	fun max(Double, Double): Double
+E342	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	447	kzig	actual/kotlin/math/Machine.kt	27	fun cbrt(Double): Double
+E343	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	463	kzig	actual/kotlin/math/CoreMath.kt	19	fun Double.pow(Double): Double
+E344	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	473	kzig	actual/kotlin/math/CoreMath.kt	21	fun Double.pow(Int): Double
+E345	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	485	kzig	actual/kotlin/math/CoreMath.kt	7	val Double.absoluteValue: Double
 E346	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	500	upstream	actual/shared/math.kt	43	val Double.sign: Double
-E347	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	510	kzig	actual/kotlin/math/CoreMath.kt	28	fun Double.withSign(Double): Double
-E348	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	518	kzig	actual/kotlin/math/CoreMath.kt	30	fun Double.withSign(Int): Double
+E347	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	510	kzig	actual/kotlin/math/CoreMath.kt	26	fun Double.withSign(Double): Double
+E348	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	518	kzig	actual/kotlin/math/CoreMath.kt	28	fun Double.withSign(Int): Double
 E349	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	538	upstream	actual/shared/math.kt	63	val Double.ulp: Double
-E350	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	555	kzig	actual/kotlin/math/CoreMath.kt	32	fun Double.nextUp(): Double
-E351	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	572	kzig	actual/kotlin/math/CoreMath.kt	33	fun Double.nextDown(): Double
-E352	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	588	kzig	actual/kotlin/math/CoreMath.kt	34	fun Double.nextTowards(Double): Double
-E353	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	602	kzig	actual/kotlin/math/CoreMath.kt	57	fun Double.roundToInt(): Int
-E354	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	616	kzig	actual/kotlin/math/CoreMath.kt	58	fun Double.roundToLong(): Long
-E355	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	627	kzig	actual/kotlin/math/Machine.kt	60	fun sin(Float): Float
-E356	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	638	kzig	actual/kotlin/math/Machine.kt	62	fun cos(Float): Float
-E357	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	649	kzig	actual/kotlin/math/Machine.kt	64	fun tan(Float): Float
-E358	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	661	kzig	actual/kotlin/math/Machine.kt	66	fun asin(Float): Float
-E359	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	673	kzig	actual/kotlin/math/Machine.kt	68	fun acos(Float): Float
-E360	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	685	kzig	actual/kotlin/math/Machine.kt	70	fun atan(Float): Float
-E361	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	712	kzig	actual/kotlin/math/Machine.kt	108	fun atan2(Float, Float): Float
-E362	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	723	kzig	actual/kotlin/math/Machine.kt	72	fun sinh(Float): Float
-E363	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	733	kzig	actual/kotlin/math/Machine.kt	74	fun cosh(Float): Float
-E364	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	744	kzig	actual/kotlin/math/Machine.kt	76	fun tanh(Float): Float
-E365	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	757	kzig	actual/kotlin/math/Machine.kt	78	fun asinh(Float): Float
-E366	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	770	kzig	actual/kotlin/math/Machine.kt	80	fun acosh(Float): Float
-E367	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	784	kzig	actual/kotlin/math/Machine.kt	82	fun atanh(Float): Float
-E368	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	796	kzig	actual/kotlin/math/Machine.kt	110	fun hypot(Float, Float): Float
-E369	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	809	kzig	actual/kotlin/math/Machine.kt	84	fun sqrt(Float): Float
-E370	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	822	kzig	actual/kotlin/math/Machine.kt	86	fun exp(Float): Float
-E371	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	839	kzig	actual/kotlin/math/Machine.kt	88	fun expm1(Float): Float
-E372	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	856	kzig	actual/kotlin/math/CoreMath.kt	19	fun log(Float, Float): Float
-E373	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	870	kzig	actual/kotlin/math/Machine.kt	90	fun ln(Float): Float
-E374	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	880	kzig	actual/kotlin/math/Machine.kt	92	fun log10(Float): Float
-E375	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	890	kzig	actual/kotlin/math/Machine.kt	94	fun log2(Float): Float
-E376	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	909	kzig	actual/kotlin/math/Machine.kt	96	fun ln1p(Float): Float
-E377	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	923	kzig	actual/kotlin/math/Machine.kt	98	fun ceil(Float): Float
-E378	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	937	kzig	actual/kotlin/math/Machine.kt	100	fun floor(Float): Float
-E379	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	951	kzig	actual/kotlin/math/Machine.kt	102	fun truncate(Float): Float
-E380	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	963	kzig	actual/kotlin/math/CoreMath.kt	46	fun round(Float): Float
-E381	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	975	kzig	actual/kotlin/math/Machine.kt	104	fun abs(Float): Float
+E350	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	555	kzig	actual/kotlin/math/CoreMath.kt	30	fun Double.nextUp(): Double
+E351	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	572	kzig	actual/kotlin/math/CoreMath.kt	31	fun Double.nextDown(): Double
+E352	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	588	kzig	actual/kotlin/math/CoreMath.kt	32	fun Double.nextTowards(Double): Double
+E353	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	602	kzig	actual/kotlin/math/CoreMath.kt	55	fun Double.roundToInt(): Int
+E354	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	616	kzig	actual/kotlin/math/CoreMath.kt	56	fun Double.roundToLong(): Long
+E355	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	627	kzig	actual/kotlin/math/Machine.kt	31	fun sin(Float): Float
+E356	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	638	kzig	actual/kotlin/math/Machine.kt	32	fun cos(Float): Float
+E357	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	649	kzig	actual/kotlin/math/Machine.kt	33	fun tan(Float): Float
+E358	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	661	kzig	actual/kotlin/math/Machine.kt	34	fun asin(Float): Float
+E359	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	673	kzig	actual/kotlin/math/Machine.kt	35	fun acos(Float): Float
+E360	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	685	kzig	actual/kotlin/math/Machine.kt	36	fun atan(Float): Float
+E361	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	712	kzig	actual/kotlin/math/Machine.kt	55	fun atan2(Float, Float): Float
+E362	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	723	kzig	actual/kotlin/math/Machine.kt	37	fun sinh(Float): Float
+E363	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	733	kzig	actual/kotlin/math/Machine.kt	38	fun cosh(Float): Float
+E364	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	744	kzig	actual/kotlin/math/Machine.kt	39	fun tanh(Float): Float
+E365	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	757	kzig	actual/kotlin/math/Machine.kt	40	fun asinh(Float): Float
+E366	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	770	kzig	actual/kotlin/math/Machine.kt	41	fun acosh(Float): Float
+E367	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	784	kzig	actual/kotlin/math/Machine.kt	42	fun atanh(Float): Float
+E368	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	796	kzig	actual/kotlin/math/Machine.kt	56	fun hypot(Float, Float): Float
+E369	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	809	kzig	actual/kotlin/math/Machine.kt	43	fun sqrt(Float): Float
+E370	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	822	kzig	actual/kotlin/math/Machine.kt	44	fun exp(Float): Float
+E371	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	839	kzig	actual/kotlin/math/Machine.kt	45	fun expm1(Float): Float
+E372	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	856	kzig	actual/kotlin/math/CoreMath.kt	17	fun log(Float, Float): Float
+E373	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	870	kzig	actual/kotlin/math/Machine.kt	46	fun ln(Float): Float
+E374	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	880	kzig	actual/kotlin/math/Machine.kt	47	fun log10(Float): Float
+E375	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	890	kzig	actual/kotlin/math/Machine.kt	48	fun log2(Float): Float
+E376	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	909	kzig	actual/kotlin/math/Machine.kt	49	fun ln1p(Float): Float
+E377	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	923	kzig	actual/kotlin/math/Machine.kt	50	fun ceil(Float): Float
+E378	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	937	kzig	actual/kotlin/math/Machine.kt	51	fun floor(Float): Float
+E379	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	951	kzig	actual/kotlin/math/Machine.kt	52	fun truncate(Float): Float
+E380	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	963	kzig	actual/kotlin/math/CoreMath.kt	44	fun round(Float): Float
+E381	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	975	kzig	actual/kotlin/math/Machine.kt	53	fun abs(Float): Float
 E382	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	990	upstream	actual/shared/math.kt	90	fun sign(Float): Float
-E383	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1000	kzig	actual/kotlin/math/CoreMath.kt	14	fun min(Float, Float): Float
-E384	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1010	kzig	actual/kotlin/math/CoreMath.kt	15	fun max(Float, Float): Float
-E385	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1026	kzig	actual/kotlin/math/Machine.kt	106	fun cbrt(Float): Float
-E386	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1042	kzig	actual/kotlin/math/CoreMath.kt	24	fun Float.pow(Float): Float
-E387	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1052	kzig	actual/kotlin/math/CoreMath.kt	27	fun Float.pow(Int): Float
-E388	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1064	kzig	actual/kotlin/math/CoreMath.kt	10	val Float.absoluteValue: Float
+E383	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1000	kzig	actual/kotlin/math/CoreMath.kt	12	fun min(Float, Float): Float
+E384	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1010	kzig	actual/kotlin/math/CoreMath.kt	13	fun max(Float, Float): Float
+E385	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1026	kzig	actual/kotlin/math/Machine.kt	54	fun cbrt(Float): Float
+E386	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1042	kzig	actual/kotlin/math/CoreMath.kt	22	fun Float.pow(Float): Float
+E387	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1052	kzig	actual/kotlin/math/CoreMath.kt	25	fun Float.pow(Int): Float
+E388	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1064	kzig	actual/kotlin/math/CoreMath.kt	8	val Float.absoluteValue: Float
 E389	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1079	upstream	actual/shared/math.kt	109	val Float.sign: Float
-E390	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1089	kzig	actual/kotlin/math/CoreMath.kt	29	fun Float.withSign(Float): Float
-E391	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1097	kzig	actual/kotlin/math/CoreMath.kt	31	fun Float.withSign(Int): Float
-E392	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1111	kzig	actual/kotlin/math/CoreMath.kt	59	fun Float.roundToInt(): Int
-E393	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1125	kzig	actual/kotlin/math/CoreMath.kt	60	fun Float.roundToLong(): Long
-E394	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1137	kzig	actual/kotlin/math/CoreMath.kt	5	fun abs(Int): Int
+E390	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1089	kzig	actual/kotlin/math/CoreMath.kt	27	fun Float.withSign(Float): Float
+E391	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1097	kzig	actual/kotlin/math/CoreMath.kt	29	fun Float.withSign(Int): Float
+E392	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1111	kzig	actual/kotlin/math/CoreMath.kt	57	fun Float.roundToInt(): Int
+E393	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1125	kzig	actual/kotlin/math/CoreMath.kt	58	fun Float.roundToLong(): Long
+E394	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1137	kzig	actual/kotlin/math/CoreMath.kt	3	fun abs(Int): Int
 E395	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1145	upstream	actual/shared/math.kt	118	fun min(Int, Int): Int
 E396	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1153	upstream	actual/shared/math.kt	126	fun max(Int, Int): Int
 E397	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1165	upstream	actual/shared/math.kt	138	val Int.absoluteValue: Int
-E398	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1176	kzig	actual/kotlin/math/CoreMath.kt	7	val Int.sign: Int
-E399	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1188	kzig	actual/kotlin/math/CoreMath.kt	6	fun abs(Long): Long
+E398	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1176	kzig	actual/kotlin/math/CoreMath.kt	5	val Int.sign: Int
+E399	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1188	kzig	actual/kotlin/math/CoreMath.kt	4	fun abs(Long): Long
 E400	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1196	upstream	actual/shared/math.kt	146	fun min(Long, Long): Long
 E401	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1204	upstream	actual/shared/math.kt	154	fun max(Long, Long): Long
 E402	commonMain	上游	kotlin.math	common/kotlin/MathH.kt	1216	upstream	actual/shared/math.kt	166	val Long.absoluteValue: Long
-E403	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1227	kzig	actual/kotlin/math/CoreMath.kt	8	val Long.sign: Int
+E403	commonMain	P1	kotlin.math	common/kotlin/MathH.kt	1227	kzig	actual/kotlin/math/CoreMath.kt	6	val Long.sign: Int
 E417	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	13	kzig	actual/kotlin/text/Char.kt	3	fun Char.isHighSurrogate(): Boolean
 E418	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	18	kzig	actual/kotlin/text/Char.kt	4	fun Char.isLowSurrogate(): Boolean
 E419	commonMain	P0	kotlin.text	common/kotlin/TextH.kt	26	upstream	actual/native/Strings.kt	128	fun String(CharArray): String
@@ -290,8 +290,8 @@ E442	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	198	upstream	actual/native
 E443	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	210	upstream	actual/native/Strings.kt	103	fun String.endsWith(String, Boolean): Boolean
 E444	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	212	kzig	actual/kotlin/text/Search.kt	3	fun String.nativeIndexOf(Char, Int): Int
 E445	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	214	kzig	actual/kotlin/text/Search.kt	8	fun String.nativeLastIndexOf(Char, Int): Int
-E446	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	223	kzig	actual/kotlin/text/Strings.kt	22	fun CharSequence.regionMatches(Int, CharSequence, Int, Int, Boolean): Boolean
-E447	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	239	kzig	actual/kotlin/text/Strings.kt	18	fun String.regionMatches(Int, String, Int, Int, Boolean): Boolean
+E446	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	223	kzig	actual/kotlin/text/Strings.kt	20	fun CharSequence.regionMatches(Int, CharSequence, Int, Int, Boolean): Boolean
+E447	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	239	kzig	actual/kotlin/text/Strings.kt	16	fun String.regionMatches(Int, String, Int, Int, Boolean): Boolean
 E449	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	253	upstream	actual/native/StringNumberConversions.kt	54	fun String?.toBoolean(): Boolean
 E450	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	265	upstream	actual/native/StringNumberConversions.kt	67	fun String.toByte(): Byte
 E451	commonMain	P1	kotlin.text	common/kotlin/TextH.kt	272	upstream	actual/native/StringNumberConversions.kt	76	fun String.toByte(Int): Byte
@@ -340,24 +340,26 @@ E622	commonMain	P1	kotlin.text	common/kotlin/text/Char.kt	190	kzig	actual/kotlin
 E623	commonMain	上游	kotlin.text	common/kotlin/text/Char.kt	203	upstream	actual/shared/nonJvm/Char.kt	78	fun Char.isWhitespace(): Boolean
 E653	commonMain	P1	kotlin.text	common/kotlin/text/Strings.kt	611	upstream	actual/native/Strings.kt	248	fun CharSequence?.contentEquals(CharSequence?): Boolean
 E654	commonMain	P1	kotlin.text	common/kotlin/text/Strings.kt	621	upstream	actual/native/Strings.kt	258	fun CharSequence?.contentEquals(CharSequence?, Boolean): Boolean
-E695	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	16	kzig	actual/kotlin/Numbers.kt	11	fun Int.countOneBits(): Int
-E696	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	22	kzig	actual/kotlin/Numbers.kt	13	fun Int.countLeadingZeroBits(): Int
-E697	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	28	kzig	actual/kotlin/Numbers.kt	15	fun Int.countTrailingZeroBits(): Int
-E698	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	35	kzig	actual/kotlin/Numbers.kt	18	fun Int.takeHighestOneBit(): Int
-E699	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	42	kzig	actual/kotlin/Numbers.kt	20	fun Int.takeLowestOneBit(): Int
-E700	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	55	kzig	actual/kotlin/Numbers.kt	24	fun Int.rotateLeft(Int): Int
-E701	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	68	kzig	actual/kotlin/Numbers.kt	25	fun Int.rotateRight(Int): Int
-E702	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	74	kzig	actual/kotlin/Numbers.kt	12	fun Long.countOneBits(): Int
-E703	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	80	kzig	actual/kotlin/Numbers.kt	14	fun Long.countLeadingZeroBits(): Int
-E704	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	86	kzig	actual/kotlin/Numbers.kt	16	fun Long.countTrailingZeroBits(): Int
-E705	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	93	kzig	actual/kotlin/Numbers.kt	19	fun Long.takeHighestOneBit(): Long
-E706	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	100	kzig	actual/kotlin/Numbers.kt	21	fun Long.takeLowestOneBit(): Long
-E707	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	113	kzig	actual/kotlin/Numbers.kt	26	fun Long.rotateLeft(Int): Long
-E708	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	126	kzig	actual/kotlin/Numbers.kt	27	fun Long.rotateRight(Int): Long
+E695	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	16	kzig	actual/kotlin/Numbers.kt	3	fun Int.countOneBits(): Int
+E696	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	22	kzig	actual/kotlin/Numbers.kt	5	fun Int.countLeadingZeroBits(): Int
+E697	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	28	kzig	actual/kotlin/Numbers.kt	7	fun Int.countTrailingZeroBits(): Int
+E698	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	35	kzig	actual/kotlin/Numbers.kt	10	fun Int.takeHighestOneBit(): Int
+E699	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	42	kzig	actual/kotlin/Numbers.kt	12	fun Int.takeLowestOneBit(): Int
+E700	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	55	kzig	actual/kotlin/Numbers.kt	16	fun Int.rotateLeft(Int): Int
+E701	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	68	kzig	actual/kotlin/Numbers.kt	17	fun Int.rotateRight(Int): Int
+E702	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	74	kzig	actual/kotlin/Numbers.kt	4	fun Long.countOneBits(): Int
+E703	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	80	kzig	actual/kotlin/Numbers.kt	6	fun Long.countLeadingZeroBits(): Int
+E704	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	86	kzig	actual/kotlin/Numbers.kt	8	fun Long.countTrailingZeroBits(): Int
+E705	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	93	kzig	actual/kotlin/Numbers.kt	11	fun Long.takeHighestOneBit(): Long
+E706	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	100	kzig	actual/kotlin/Numbers.kt	13	fun Long.takeLowestOneBit(): Long
+E707	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	113	kzig	actual/kotlin/Numbers.kt	18	fun Long.rotateLeft(Int): Long
+E708	commonMain	P0	kotlin	common/kotlin/util/Numbers.kt	126	kzig	actual/kotlin/Numbers.kt	19	fun Long.rotateRight(Int): Long
 E720	commonNonJvmMain	上游	kotlin.text	common/commonNonJvmMain/kotlin/text/UnicodeProperties.kt	17	upstream	actual/shared/_LetterChars.kt	89	fun getLetterType(Int): Int
 E721	commonNonJvmMain	上游	kotlin.text	common/commonNonJvmMain/kotlin/text/UnicodeProperties.kt	29	upstream	actual/shared/_DigitChars.kt	58	fun isDigitImpl(Int): Boolean
 E722	commonNonJvmMain	上游	kotlin.text	common/commonNonJvmMain/kotlin/text/UnicodeProperties.kt	34	upstream	actual/shared/_WhitespaceChars.kt	20	fun isWhitespaceImpl(Int): Boolean
 E723	commonNonJvmMain	上游	kotlin.text	common/commonNonJvmMain/kotlin/text/UnicodeProperties.kt	50	upstream	actual/shared/_OtherLowercaseChars.kt	23	fun isOtherLowercase(Int): Boolean
 E724	commonNonJvmMain	上游	kotlin.text	common/commonNonJvmMain/kotlin/text/UnicodeProperties.kt	52	upstream	actual/shared/_OtherUppercaseChars.kt	15	fun isOtherUppercase(Int): Boolean
+E725	nativeWasmMain	P0	kotlin	common/nativeWasm/Assertions.kt	14	kzig	actual/kotlin/Assertions.kt	6	fun assert(Boolean)
+E726	nativeWasmMain	P0	kotlin	common/nativeWasm/Assertions.kt	19	kzig	actual/kotlin/Assertions.kt	10	fun assert(Boolean, () -> Any)
 E727	nativeWasmMain	P0	kotlin	common/nativeWasm/Exceptions.kt	10	upstream	actual/native/Exceptions.kt	10	class OutOfMemoryError
-E752	nativeWasmWasiMain	P0	kotlin.text	common/nativeWasmWasi/StringBuilder.kt	10	kzig	actual/kotlin/text/Strings.kt	5	fun unsafeStringFromCharArray(CharArray, Int, Int): String
+E752	nativeWasmWasiMain	P0	kotlin.text	common/nativeWasmWasi/StringBuilder.kt	10	kzig	actual/kotlin/text/Strings.kt	3	fun unsafeStringFromCharArray(CharArray, Int, Int): String

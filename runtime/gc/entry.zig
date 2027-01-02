@@ -15,6 +15,7 @@ pub const kzt_Attachment = struct {
 
     pub fn detach(self: *kzt_Attachment) void {
         if (self.owned) |heap| {
+            if (comptime @hasDecl(kzt_gc_module, "kzt_Managed")) kzt_gc_module.kzt_Managed.detach(heap);
             heap.deinit();
             kzt_current = null;
         }

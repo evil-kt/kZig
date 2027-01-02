@@ -1,0 +1,68 @@
+import kzig.*
+import zig.buffers.*
+fun main() {
+    val arr = intArrayOf(1,2,3)
+    bump(arr)
+    println(sum(arr))
+    val rev = fixed(arr)
+    fill(arr)
+    val ys = tail(arr)
+    arr[1] = 30
+    println(rev[0])
+    println(ys[0])
+    println(arr[0])
+    val text = "A\u0000中文😀"
+    println(word(text) == text)
+    println(size(text))
+    println(units(text) == text)
+    println(units(charArrayOf('a','b')))
+    println(word(byteArrayOf(65,66)))
+    var v = 5
+    incr(Ref(v))
+    println(peek(Ref(v).readOnly()))
+    println(optional(null))
+    println(optional(Ref(v)))
+    identity(Ref(v)).value = 42
+    println(v)
+    println(first(byteArrayOf(-1)).toInt())
+    println(bytes(byteArrayOf(-2))[0].toInt())
+    println(try { fixed(intArrayOf(1))[0] } catch (e: IllegalArgumentException) { -5 })
+    println(try { checked(intArrayOf()) } catch (e: IndexOutOfBoundsException) { -6 })
+    println(charArrayOf('x', 'y', 'z').concatToString(1, 3))
+    println(sum(arrayOf(3,4)))
+    println(reborrow(null) == null)
+    val ref = reborrow(Ref(v))
+    if (ref != null) ref.value = 99
+    println(v)
+    println(try { unknown(Ref(v)).value } catch (e: IllegalArgumentException) { -7 })
+    println(try { word(byteArrayOf(-1)).length } catch (e: IllegalArgumentException) { -8 })
+    println(try { fail(1) } catch (e: OutOfMemoryError) { -9 })
+    println(try { fail(2) } catch (e: IllegalStateException) { -10 })
+    println(choose(text, "abc") == text)
+    println(units("\uD800") == "\uD800")
+    println(try { size("\uD800") } catch (e: IllegalArgumentException) { -11 })
+    val flags = booleanArrayOf(true, false)
+    negate(flags)
+    println(!flags[0] && flags[1])
+    println(copy(doubleArrayOf(1.25, 2.5))[1])
+    println(empty().length)
+    val dest = intArrayOf(1)
+    move(arr, dest)
+    println(dest[0])
+    val shared = GlobalMemory { intArrayOf(5, 6) }
+    bump(shared)
+    println(sum(shared))
+    println(arena { word("abcdefghijklmnopqrstuvwxyz").length })
+    println(try { arena(strict = true, capacity = 208) { CharArray(64).concatToString().length } }
+        catch (e: OutOfMemoryError) { -12 })
+    val chars = charArrayOf('a', 'b', 'c')
+    val snapshot = chars.concatToString(1, 3)
+    chars[1] = 'x'
+    LocalGC.collect()
+    println(snapshot)
+    println(try { chars.concatToString(-1, 2).length } catch (e: IndexOutOfBoundsException) { -13 })
+    val owned = SelfHostMemory.alloc(6)
+    incr(owned)
+    println(peek(owned))
+    SelfHostMemory.free(owned)
+}

@@ -141,6 +141,7 @@ pub fn kzt_transfer(value: anytype) @TypeOf(value) {
 
 pub const kzt_Pause = struct {
     depth: ?usize = null,
+    managed_depth: usize = 0,
     auto: bool = false,
 
     pub fn begin(isolated: bool) kzt_Pause {
@@ -149,6 +150,7 @@ pub const kzt_Pause = struct {
         const token = kzt_Pause{
             .depth = if (isolated) t.isolate() else t.suspendAccess(),
             .auto = kzt_auto_access,
+            .managed_depth = if (comptime @hasDecl(kzt_mod, "kzt_Managed")) kzt_mod.kzt_Managed.suspendCalls() else 0,
         };
         kzt_auto_access = false;
         return token;
@@ -156,6 +158,7 @@ pub const kzt_Pause = struct {
 
     pub fn end(self: kzt_Pause) void {
         if (self.depth) |previous| {
+            if (comptime @hasDecl(kzt_mod, "kzt_Managed")) kzt_mod.kzt_Managed.resumeCalls(self.managed_depth);
             kzt_thread.?.resumeAccess(previous);
             kzt_auto_access = self.auto;
         }

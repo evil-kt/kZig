@@ -1,7 +1,5 @@
 package kotlin.math
 
-internal external fun kzNext64(x: Double, to: Double): Double
-
 public actual fun abs(n: Int): Int = if (n < 0) -n else n
 public actual fun abs(n: Long): Long = if (n < 0L) -n else n
 public actual val Int.sign: Int get() = if (this < 0) -1 else if (this > 0) 1 else 0
@@ -19,19 +17,19 @@ public actual fun log(x: Double, base: Double): Double =
 public actual fun log(x: Float, base: Float): Float = log(x.toDouble(), base.toDouble()).toFloat()
 
 public actual fun Double.pow(x: Double): Double =
-    if (x.isNaN() || (x.isInfinite() && abs(this) == 1.0)) Double.NaN else kzPow64(this, x)
-public actual fun Double.pow(n: Int): Double = kzPow64(this, n.toDouble())
+    if (x.isNaN() || (x.isInfinite() && abs(this) == 1.0)) Double.NaN else zig.std.math.pow(this, x)
+public actual fun Double.pow(n: Int): Double = zig.std.math.pow(this, n.toDouble())
 public actual fun Float.pow(x: Float): Float =
-    if (x.isNaN() || (x.isInfinite() && abs(this) == 1.0f)) Float.NaN else kzPow32(this, x)
+    if (x.isNaN() || (x.isInfinite() && abs(this) == 1.0f)) Float.NaN else zig.std.math.pow(this, x)
 // An Int exponent above 2^24 can lose parity when converted to Float.
-public actual fun Float.pow(n: Int): Float = kzPow64(toDouble(), n.toDouble()).toFloat()
-public actual fun Double.withSign(sign: Double): Double = kzCopySign64(this, sign)
-public actual fun Float.withSign(sign: Float): Float = kzCopySign32(this, sign)
+public actual fun Float.pow(n: Int): Float = zig.std.math.pow(toDouble(), n.toDouble()).toFloat()
+public actual fun Double.withSign(sign: Double): Double = zig.std.math.copysign(this, sign)
+public actual fun Float.withSign(sign: Float): Float = zig.std.math.copysign(this, sign)
 public actual fun Double.withSign(sign: Int): Double = withSign(sign.toDouble())
 public actual fun Float.withSign(sign: Int): Float = withSign(sign.toFloat())
-public actual fun Double.nextUp(): Double = kzNext64(this, Double.POSITIVE_INFINITY)
-public actual fun Double.nextDown(): Double = kzNext64(this, Double.NEGATIVE_INFINITY)
-public actual fun Double.nextTowards(to: Double): Double = if (this == to) to else kzNext64(this, to)
+public actual fun Double.nextUp(): Double = zig.std.math.nextAfter(this, Double.POSITIVE_INFINITY)
+public actual fun Double.nextDown(): Double = zig.std.math.nextAfter(this, Double.NEGATIVE_INFINITY)
+public actual fun Double.nextTowards(to: Double): Double = if (this == to) to else zig.std.math.nextAfter(this, to)
 
 // Nearest integer, ties to even. Do not lose the sign of a zero result.
 public actual fun round(x: Double): Double {

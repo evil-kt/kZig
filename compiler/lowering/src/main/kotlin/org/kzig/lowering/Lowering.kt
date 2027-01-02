@@ -4,8 +4,12 @@ package org.kzig.lowering
 
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.expressions.IrCall
+import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrTypeProjection
+import org.jetbrains.kotlin.ir.types.classFqName
+import org.jetbrains.kotlin.ir.types.IrType
+import org.jetbrains.kotlin.ir.types.typeOrNull
 import org.jetbrains.kotlin.types.Variance
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.util.*
@@ -20,6 +24,15 @@ private val storageClasses = iteratorInterfaces + setOf(
     "kotlin.collections.ArrayList", "java.util.ArrayList",
 )
 
+private fun IrType.zigKey(): String {
+    val owner = (this as? IrSimpleType)?.classifier?.owner
+    if (owner is IrTypeParameter) return owner.name.asString()
+    val base = classFqName?.asString() ?: "?"
+    val parameters = (this as? IrSimpleType)?.arguments.orEmpty()
+    val args = if (parameters.isEmpty()) "" else parameters.joinToString(",", "<", ">") { it.typeOrNull?.zigKey() ?: "*" }
+    return base + args + if (isNullable()) "?" else ""
+}
+
 class Lowering @JvmOverloads constructor(
     private val sources: Map<String, SourceInput>,
     dependencies: Map<String, Set<String>>,
@@ -31,12 +44,17 @@ class Lowering @JvmOverloads constructor(
     private val analyzeRegions: Boolean = false,
     private val regionProfile: DependencyProfile? = null,
     private val partialSpecialization: Boolean = false,
+    private val zigHeaders: Map<SourceInput, ZigHeader> = emptyMap(),
+    private val zigExports: Set<String> = emptySet(),
+    private val zigSpecializations: Map<String, List<List<String>>> = emptyMap(),
+    private val zigCalls: Map<String, List<List<String>>> = emptyMap(),
 ) {
-    private val modules = ModuleGraph(dependencies, sdkBridges, sdk)
-    private val types = Types(sources, values, modules)
+    private val modules = ModuleGraph(dependencies, sdkBridges, sdk, zigHeaders)
+    private val types = Types(sources, values, modules, zigExports)
     private val exports = C_EXPORTS.map { FqName(it) }
     private val signatures = linkedMapOf<IrSimpleFunction, LogicalFunction>()
     private val templates = mutableSetOf<IrSimpleFunction>()
+    private val memberTemplates = mutableSetOf<IrSimpleFunction>()
     private val instances = linkedMapOf<Pair<IrSimpleFunction, List<KType>>, LogicalFunction>()
     private val pending = ArrayDeque<Pair<IrSimpleFunction, List<KType>>>()
     private val paths = mutableMapOf<String, List<Expansion<IrSimpleFunction>>>()
@@ -55,6 +73,23 @@ class Lowering @JvmOverloads constructor(
         val names = types.allRecords().associate { it.name to it.source }.toMutableMap()
         for (file in files) {
             val source = sources.getValue(file.fileEntry.name)
+            val header = zigHeaders[source]
+            if (header != null) {
+                for (fn in file.declarations.filterIsInstance<IrSimpleFunction>()) {
+                    val name = fn.fqNameWhenAvailable?.asString()?.removePrefix("kzig.stdlib.")
+                    val args = fn.parameters.joinToString(",", "(", ")") {
+                        (if (it.kind == IrParameterKind.ExtensionReceiver) "this:" else "") + it.type.zigKey()
+                    }
+                    val key = "$name$args:${fn.returnType.zigKey()}"
+                    val target = header.targets[key] ?: source.fail(fn, "unrecognized Zig signature $key")
+                    modules.zigTargets[fn] = target
+                    if (target is ZigImport) {
+                        if (fn.typeParameters.isEmpty()) signatures[fn] = declare(fn, source)
+                        else templates.add(fn)
+                    }
+                }
+                continue
+            }
             if (source.module == "<builtins>") continue
             for (declaration in file.declarations.sortedBy { it.startOffset }) {
                 // Trusted SDK machine operations are lowered at the use site, never declared as C imports.
@@ -62,16 +97,35 @@ class Lowering @JvmOverloads constructor(
                     (declaration.isExternal || declaration.correspondingPropertySymbol?.owner?.backingField != null)) continue
                 when {
                     declaration is IrClass -> {
-                        if (declaration in types.declarations) {
-                            for (method in declaration.declarations.filterIsInstance<IrSimpleFunction>()) {
-                                if (method.isFakeOverride || method.origin == IrDeclarationOrigin.GENERATED_DATA_CLASS_MEMBER) continue
-                                if (method.typeParameters.isNotEmpty()) source.fail(method, "generic methods not supported")
-                                signatures[method] = declare(method, source)
+                        if (declaration in types.declarations || declaration.typeParameters.isNotEmpty() &&
+                            source.module == "main" && file.packageFqName.asString() in zigExports) {
+                            for (method in declaration.explicitMethods()) {
+                                if (method.typeParameters.isNotEmpty() || declaration.typeParameters.isNotEmpty()) {
+                                    if (method.typeParameters.isNotEmpty()) types.rules.declare(method, source)
+                                    types.checkTemplate(method)
+                                    memberTemplates += method
+                                } else signatures[method] = declare(method, source)
                             }
                         }
                         continue
                     }
                     declaration is IrTypeAlias -> continue
+                    declaration is IrProperty && source.module == "main" && file.packageFqName.asString() in zigExports -> {
+                        if (declaration.isDelegated || declaration.isLateinit)
+                            source.fail(declaration, "unsupported deferred package property")
+                        val getter = declaration.getter ?: source.fail(declaration, "package property requires a getter")
+                        if (getter.parameters.isNotEmpty()) source.fail(declaration, "extension properties need a named function")
+                        for (access in listOfNotNull(getter, declaration.setter)) signatures[access] = declare(access, source)
+                        declaration.backingField?.let { storage ->
+                            val kind = types.resolve(storage.type, source, storage)
+                            if (storage.initializer?.expression !is IrConst ||
+                                (kind !is Scalar && !(kind == TextType && !declaration.isVar)))
+                                source.fail(declaration, "package storage requires a scalar literal or an immutable string literal")
+                            val key = unique("kz_global_${declaration.name}", globals)
+                            types.packageFields[declaration] = Slot(key, kind, declaration.isVar, source.at(declaration))
+                        }
+                        continue
+                    }
                     declaration is IrProperty && declaration.isConst -> continue
                     declaration !is IrSimpleFunction -> source.fail(declaration, "unsupported top-level declaration")
                 }
@@ -94,7 +148,7 @@ class Lowering @JvmOverloads constructor(
                     continue
                 }
                 val signature = declare(declaration, source)
-                if (signature.linkage != Linkage.INTERNAL) {
+                if (signature.linkage.cAbi) {
                     val previous = names.put(signature.symbol, signature.location)
                     if (previous != null) throw CompilationError(Diagnostic(
                         Stage.IR, "duplicate C symbol '${signature.symbol}'", signature.location, related = listOf(previous),
@@ -106,7 +160,7 @@ class Lowering @JvmOverloads constructor(
         // Public names are fixed. Private names can be disambiguated in deterministic file order.
         globals.addAll(names.keys)
         for ((fn, signature) in signatures) {
-            if (signature.linkage == Linkage.INTERNAL) {
+            if (!signature.linkage.cAbi) {
                 val symbol = unique(signature.symbol, globals)
                 signatures[fn] = signature.copy(symbol = symbol)
             }
@@ -120,6 +174,18 @@ class Lowering @JvmOverloads constructor(
             functions += Body(source, fn, signature, signatures, modules, globals, types, ::instantiate, functions,
                 dependencies = binding, slices = slices[signature.symbol].orEmpty()).lower()
         }
+        val packageFields = types.packageFields.map { (property, slot) ->
+            val getter = requireNotNull(property.getter)
+            val source = sources.getValue(getter.file.fileEntry.name)
+            val body = Body(source, getter, signatures.getValue(getter), signatures, modules, globals, types, ::instantiate, functions)
+            Let(slot, body.expression(property.backingField!!.initializer!!.expression))
+        }
+        val kotlinModules = KotlinExports(files, sources, types, signatures, globals, functions,
+            zigSpecializations, zigCalls, ::specializeEntry) { fn, signature, erasedTarget ->
+            Body(sources.getValue(fn.file.fileEntry.name), fn, signature, signatures, modules, globals,
+                types, ::instantiate, functions).lower(erasedTarget)
+        }.build(zigExports)
+        types.typeArguments = emptyMap()
         signatures.forEach(::lowerBody)
         val candidates = mutableListOf<FunctionCandidate>()
         val deferred = mutableListOf<Pair<IrSimpleFunction, List<KType>>>()
@@ -129,7 +195,7 @@ class Lowering @JvmOverloads constructor(
         fun enter(key: Pair<IrSimpleFunction, List<KType>>): LogicalFunction {
             val signature = instances.getValue(key)
             expanding = paths[signature.symbol].orEmpty()
-            types.typeArguments = key.first.typeParameters.zip(key.second).toMap()
+            types.typeArguments = key.first.formals().zip(key.second).toMap()
             return signature
         }
         fun materialize(key: Pair<IrSimpleFunction, List<KType>>) {
@@ -224,12 +290,59 @@ class Lowering @JvmOverloads constructor(
             instantiations = InstantiationStats(symbols.size, built, conservative),
             extractedRegions = if (partialSpecialization) bodies.mapNotNull { it.extracted } else null,
             dependencyPlan = if (trackDependencies) dependencies?.plan() else null,
+            kotlinModules = kotlinModules, packageFields = packageFields,
         )
     }
 
+    private fun IrSimpleFunction.formals() = (parent as? IrClass)?.typeParameters.orEmpty() + typeParameters
+
+    /** Zig needs the nominal signature of each exported specialization even
+     * when a Kotlin call could reuse a layout-equivalent implementation. */
+    private fun specializeEntry(fn: IrSimpleFunction, args: List<KType>): LogicalFunction {
+        if (args.isEmpty()) return signatures.getValue(fn)
+        val source = sources.getValue(fn.file.fileEntry.name)
+        val formals = fn.formals()
+        if (args.size != formals.size) source.fail(fn, "invalid specialization of ${fn.name}")
+        if (fn.typeParameters.isNotEmpty()) {
+            val own = args.takeLast(fn.typeParameters.size)
+            types.rules.use(fn, own, source.at(fn), List(own.size) { null }, types.typeArguments)
+        }
+        val physical = types.erasedArguments(formals, args)
+        val key = fn to physical
+        return instances.getOrPut(key) {
+            val previous = types.typeArguments
+            try {
+                types.typeArguments = formals.zip(physical).toMap()
+                val raw = declare(fn, source)
+                pending.addLast(key)
+                raw.copy(symbol = unique(raw.symbol, globals))
+            } finally {
+                types.typeArguments = previous
+            }
+        }
+    }
+
     private fun instantiate(fn: IrSimpleFunction, supplied: List<KType>, node: IrCall, caller: SourceInput): LogicalFunction? {
+        if (fn in memberTemplates) {
+            val owner = fn.parent as IrClass
+            val instance = if (owner.typeParameters.isEmpty()) emptyList() else {
+                val receiver = node.arguments.firstOrNull() ?: caller.fail(node, "expected a receiver for ${fn.name}")
+                val record = types.resolve(receiver.type, caller, receiver) as? RecordType
+                    ?: caller.fail(node, "expected a concrete receiver for ${fn.name}")
+                record.arguments
+            }
+            val args = instance + supplied
+            val key = fn to types.erasedArguments(fn.formals(), args)
+            if (key in instances) return specializeEntry(fn, args)
+            val receiver = node.arguments.firstOrNull()?.type as? IrSimpleType
+            val inputs = if (instance.isEmpty()) emptyList() else receiver?.arguments?.map { it.typeOrNull }.orEmpty()
+            val step = expansion(fn, args, inputs + node.typeArguments, expanding, caller, node)
+            return specializeEntry(fn, args).also { paths[it.symbol] = expanding + step }
+        }
         if (fn !in templates) return null
-        val use = types.rules.use(fn, supplied, caller.at(node), node.typeArguments, types.typeArguments)
+        val zig = modules.zigTargets[fn] as? ZigImport
+        val imported = zig?.specialize(supplied, caller, node)
+        val use = if (zig == null) types.rules.use(fn, supplied, caller.at(node), node.typeArguments, types.typeArguments) else null
         // A type parameter inside Array<T> (including Array<out T>) controls
         // storage stride and tracing. An erased Any slot can have a different
         // representation even when T is a reference.
@@ -241,7 +354,7 @@ class Lowering @JvmOverloads constructor(
             val arg = simple.arguments.singleOrNull() as? IrTypeProjection
             (arg?.type as? IrSimpleType)?.classifier?.owner as? IrTypeParameter
         }.toSet()
-        val args = supplied.mapIndexed { i, type ->
+        val args = if (zig != null) supplied else supplied.mapIndexed { i, type ->
             val parameter = fn.typeParameters[i]
             val concreteBound = parameter.superTypes.any {
                 val base = ((it as? IrSimpleType)?.classifier?.owner as? IrClass)?.fqNameWhenAvailable?.asString()
@@ -261,7 +374,7 @@ class Lowering @JvmOverloads constructor(
             val outer = types.typeArguments
             try {
                 types.typeArguments = fn.typeParameters.zip(args).toMap()
-                val signature = declare(fn, source)
+                val signature = declare(fn, source, imported)
                 val symbol = unique(signature.symbol, globals)
                 val key = fn to args
                 paths[symbol] = expanding + step
@@ -273,10 +386,13 @@ class Lowering @JvmOverloads constructor(
         }.also { use?.symbol = it.symbol }
     }
 
-    private fun declare(fn: IrSimpleFunction, source: SourceInput): LogicalFunction {
-        val entry = source.module == "main" && fn.parent is IrFile && fn.name.asString() == "main" && !fn.isExternal &&
+    private fun declare(
+        fn: IrSimpleFunction, source: SourceInput, zig: ZigImport? = modules.zigTargets[fn] as? ZigImport,
+    ): LogicalFunction {
+        val entry = source.module == "main" && fn.parent is IrFile && fn.name.asString() == "main" && !fn.isExternal && fn !in modules.zigTargets &&
             fn.parameters.all { it.kind == IrParameterKind.Regular } && exports.none { fn.hasAnnotation(it) }
         val linkage = when {
+            zig != null -> Linkage.ZIG
             entry -> Linkage.EXPORT
             fn.isExternal -> Linkage.EXTERNAL
             exports.any { fn.hasAnnotation(it) } -> Linkage.EXPORT
@@ -284,22 +400,29 @@ class Lowering @JvmOverloads constructor(
         }
         if (fn.isSuspend ||
             fn.parameters.any { it.kind != IrParameterKind.Regular &&
+                !(linkage == Linkage.ZIG && it.kind == IrParameterKind.ExtensionReceiver) &&
                 !(it.kind in setOf(IrParameterKind.ExtensionReceiver, IrParameterKind.DispatchReceiver) && linkage == Linkage.INTERNAL) }
         ) source.fail(fn, "unsupported function signature ${fn.name}")
         val name = fn.name.asString()
-        if (linkage != Linkage.INTERNAL && (name.startsWith("kzt_") || name.startsWith("kzig_trace_") || name.startsWith("kzig_last_trace_") ||
+        if (linkage.cAbi && (name.startsWith("kzt_") || name.startsWith("kzig_trace_") || name.startsWith("kzig_last_trace_") ||
                 name in setOf("kzig_last_error", "kzig_trace", "kzig_gc_event", "kzig_platform_allocator", "kzig_manual_allocator", "kzig_monitor_event", "kzig_input_event", "kzig_fail_worker_start"))
         ) source.fail(fn, "symbol '$name' is reserved by the kZig runtime")
-        if (linkage != Linkage.INTERNAL && !name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+        if (linkage.cAbi && !name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
             source.fail(fn, "'$name' is not a portable C identifier")
         }
-        val parameters = fn.parameters.map { p ->
+        val inputs = if (zig?.specialization != null) fn.parameters.dropLast(1) else fn.parameters
+        val parameters = inputs.mapIndexed { index, p ->
             val local = when (p.kind) {
                 IrParameterKind.ExtensionReceiver -> "receiver"
                 IrParameterKind.DispatchReceiver -> "self"
                 else -> p.name.asString()
             }
             val slot = Slot(local, types.resolve(p.type, source, p), source = source.at(p))
+            checkNativeStorage(slot.type, source, p)
+            if (zig != null) {
+                val param = zig.parameters[index]
+                slot.readOnly = param.carriesStorage && !param.writable
+            }
             if (p.hasAnnotation(FqName("kzig.CBuffer"))) {
                 if (linkage != Linkage.EXTERNAL || (slot.type as? SequenceType)?.kind != SequenceKind.ARRAY) {
                     source.fail(p, "@CBuffer needs a fixed array parameter on an external function")
@@ -322,7 +445,7 @@ class Lowering @JvmOverloads constructor(
             }
             slot
         }
-        val symbol = if (linkage == Linkage.INTERNAL) {
+        val symbol = if (!linkage.cAbi) {
             val fqName = fn.fqNameWhenAvailable!!.asString().replace('.', '_')
             val suffix = parameters.joinToString("") { it.type.name.lowercase().take(1) }
             "kz_${fqName}__$suffix"
@@ -332,10 +455,12 @@ class Lowering @JvmOverloads constructor(
             source.fail(fn, "process main expects no parameters or a single Array<String>")
         }
         if (entry && result !in setOf(Scalar.INT, Scalar.UNIT)) source.fail(fn, "process main must return Unit or Int")
-        return LogicalFunction(symbol, linkage, parameters, result, source.at(fn), entry = entry,
+        checkNativeStorage(result, source, fn)
+        val native = zig?.withTransfers(parameters, result, source, fn)
+        return LogicalFunction(symbol, linkage, parameters, result, zig?.location ?: source.at(fn), entry = entry,
             sourceName = fn.fqNameWhenAvailable?.asString() ?: name,
-            noEscape = fn.hasAnnotation(FqName("kzig.NoEscape")),
-            isolated = fn.hasAnnotation(FqName("kzig.Isolated")),
+            zigImport = native, noEscape = native?.hasStorage == true || fn.hasAnnotation(FqName("kzig.NoEscape")),
+            isolated = zig?.bundled == true || fn.hasAnnotation(FqName("kzig.Isolated")),
             constraints = types.constraints(fn),
         )
     }

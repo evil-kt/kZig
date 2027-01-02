@@ -36,11 +36,39 @@ private fun Program.declarations(hasRuntime: Boolean): List<Z> = buildList {
     if ("erased-text" in capabilities) addAll(displayHelpers())
     for (record in records) addAll(recordDefinition(record))
     addAll(snapshotHelpers())
+    addAll(zigValueAdapters())
 
     // Isolate user symbols from Runtime names and generated helper locals.
-    val grouped = hasRuntime || isNotEmpty()
+    val grouped = hasRuntime || isNotEmpty() || kotlinModules.isNotEmpty()
     val members = buildList<Z> {
+        if (packageFields.isNotEmpty()) {
+            val writer = AstBody(this@declarations, functions.first())
+            for ((slot, initializer) in packageFields)
+                add(Binding(slot.mutable, name(slot.name), ty(slot.type), writer.expression(requireNotNull(initializer))))
+        }
         for (function in functions) {
+            if (function.linkage == Linkage.ZIG) continue
+            if (function.persistentCallback) {
+                val fields = buildList {
+                    // A nonzero payload gives even a capture-free closure a distinct GC identity.
+                    add(FieldDecl("alive", id("bool"), bool(true)))
+                    function.captures.forEachIndexed { i, slot ->
+                        val type = ty(slot.type)
+                        add(FieldDecl("p$i", if (slot.closureCell) ZPtr(type) else type))
+                    }
+                }
+                add(letZ(environment(function.symbol), Container(fields)))
+            } else if (function.captures.isNotEmpty()) {
+                val fields = buildList {
+                    function.captures.forEachIndexed { i, slot ->
+                        add(FieldDecl("p$i", ZPtr(ty(slot.type), readOnly = !slot.written)))
+                    }
+                    if (function.symbol in throwing) add(FieldDecl("failure", ZPtr(id("kzt_MaybeThrowable"))))
+                    if (function.symbol in allocatorArguments) add(FieldDecl("allocator", allocatorType()))
+                }
+                add(letZ(environment(function.symbol), Container(fields)))
+                if (function.symbol in throwing) add(callbackEntry(function))
+            }
             for (task in function.tasks) add(taskFrame(this@declarations, function, task))
             fun emit(view: ProjectedMethod?) {
                 val emitted = lowerFunction(function, view)
@@ -55,10 +83,40 @@ private fun Program.declarations(hasRuntime: Boolean): List<Z> = buildList {
         add(letZ("kzt_program", Container(members)))
         add(Prefix("comptime", block(id("_").assign(id("kzt_program")))))
     } else addAll(members)
+    if ("zig-closures" in capabilities) add(letZ("ZigClosure", id("kzt_ZigClosure")).copy(public = true))
+    if (kotlinModules.isNotEmpty()) {
+        for (module in kotlinModules.values) for (klass in module.classes)
+            if (klass.record.zigHandle()) add(managedClass(klass))
+        add(kotlinNamespace(grouped))
+    }
     entry?.let {
         if (it.symbol in throwing) add(reportUnhandled())
         add(mainFunction(it))
     }
+}
+
+/** Save the first exception while a foreign function owns control. A
+ * scalar zero is the ABI fallback until the synchronous call returns. */
+private fun Program.callbackEntry(fn: PhysicalFunction): Z {
+    val params = fn.parameters.mapIndexed { i, slot -> "x$i" to ty(slot.type) }
+    val scope = closure(fn.symbol).call("get")
+    val failure = scope.dot("failure")
+    val fallback = ret(when (fn.result) {
+        Scalar.UNIT -> null
+        Scalar.BOOL -> bool(false)
+        else -> num(0)
+    })
+    val args = buildList {
+        if (fn.symbol in allocatorArguments) add(scope.dot("allocator"))
+        params.forEach { add(id(it.first)) }
+    }
+    val save = failure.deref().assign(id("kzt_MaybeThrowable").call("some", id("ex")))
+    val body = block(
+        ZIf(failure.dot("has"), fallback),
+        Switch(Invoke(name(fn.symbol), args), listOf(Case("value", "ok", ret(id("ok"))),
+            Case("failure", "ex", block(save, fallback))), true),
+    )
+    return ZFn("", callbackName(fn.symbol), params, ty(fn.result), body)
 }
 
 private fun targetChecks(target: CompilationTarget): Z {
@@ -103,6 +161,10 @@ private fun Program.lowerFunction(fn: PhysicalFunction, view: ProjectedMethod?):
     val allocator = fn.symbol in allocatorArguments
     check(!usesRoot || allocator) { "missing caller allocator for ${fn.symbol}" }
     val args = mutableListOf<Pair<String, Z>>()
+    if (fn.persistentCallback) {
+        val parameter = if (fn.captures.isEmpty()) "_" else "kzt_environment"
+        args += parameter to ZPtr(id(environment(fn.symbol)))
+    }
     if (allocator && (fn.linkage == Linkage.INTERNAL || wrapped))
         args += (if (usesRoot) "kzt_ctx" else "_") to allocatorType()
     val external = fn.linkage == Linkage.EXTERNAL
@@ -131,6 +193,11 @@ private fun Program.lowerFunction(fn: PhysicalFunction, view: ProjectedMethod?):
         if (usesRoot && fn.linkage == Linkage.EXPORT && !wrapped && !fn.entry) {
             addAll(heapPrologue())
             add(letZ("kzt_ctx", id("kzt_heap").call("allocator")))
+        }
+        if (sharedGc && fn.captures.isNotEmpty() && !fn.persistentCallback) {
+            add(varZ("kzt_registration", record(id("kzt_Registration"), emptyList())))
+            add(id("kzt_registration").call("enter"))
+            add(defer(id("kzt_registration").call("leave")))
         }
         addAll(prologue)
         fn.parameters.forEachIndexed { index, p ->
@@ -161,6 +228,7 @@ private fun Program.wrapper(fn: PhysicalFunction, allocator: Boolean): Z {
     val current = id("kzt_current").present()
     val fallback = ret(when (fn.result) {
         Scalar.UNIT -> null
+        is ZigNative -> id("null")
         Scalar.BOOL -> bool(false)
         is RecordType -> invoke("@import", string("std")).dot("mem").call("zeroes", ty(fn.result))
         else -> num(0)
@@ -224,8 +292,9 @@ internal fun abiType(slot: Slot): Z {
 }
 
 internal fun ty(type: KType): Z = when (type) {
+    is ZigNative -> projectionType(type)
     TextType -> id("kzt_Text")
-    is OptionalType -> invoke("kzt_Optional", ty(type.payload))
+    is OptionalType -> if (type.payload is ExceptionType) id("kzt_MaybeThrowable") else invoke("kzt_Optional", ty(type.payload))
     is ExceptionType -> id("kzt_Throwable")
     is RefType, is SequenceType -> id("kzt_Ref")
     is DynamicType -> id("kzt_Dyn")
@@ -265,6 +334,7 @@ private fun Program.mainFunction(entry: PhysicalFunction): ZFn {
 }
 
 private fun Program.reportUnhandled(): ZFn {
+    val hasCauses = "exception-causes" in capabilities
     val failure = id("failure")
     val trace = failure.dot("trace")
     val alloc = id("kzt_io_allocator")
@@ -272,7 +342,8 @@ private fun Program.reportUnhandled(): ZFn {
     val arms = exceptions.map { arm(num(it.code), string(it.name)) } + arm(null, string("Throwable"))
     val lines = buildList<Z> {
         add(letZ("kind", Switch(failure.dot("code"), arms, true), ZPtr(id("u8"), "[]", true)))
-        add(print("uncaught kZig exception {d} ({s})", failure.dot("code"), id("kind")))
+        val prefix = if (hasCauses) "" else "uncaught kZig exception "
+        add(print("${prefix}{d} ({s})", failure.dot("code"), id("kind")))
         val sdk = "sdk-diagnostics" in capabilities
         val message = if (sdk) invoke("kzt_sdk_message", failure, alloc).catching(id("null")) else failure.dot("message")
         val slice = id("text").call("slice")
@@ -290,5 +361,17 @@ private fun Program.reportUnhandled(): ZFn {
             add(ZIf(trace.dot("truncated"), print("    ... trace truncated\n")))
         }
     }
-    return ZFn("", "kzt_report", listOf("failure" to id("kzt_Throwable")), id("void"), ZBlock(lines))
+    if (!hasCauses) return ZFn("", "kzt_report", listOf("failure" to id("kzt_Throwable")), id("void"), ZBlock(lines))
+    // Walk immutable links without consuming a stack frame per nested cause.
+    val parent = failure.dot("cause")
+    val advance = listOf(
+        ZIf(parent.eq(id("null")), ret()),
+        failure.assign(parent.present().deref()),
+        print("Caused by: "),
+    )
+    return ZFn("", "kzt_report", listOf("initial" to id("kzt_Throwable")), id("void"), block(
+        varZ("failure", id("initial")),
+        print("uncaught kZig exception "),
+        While(bool(true), null, ZBlock(lines + advance)),
+    ))
 }

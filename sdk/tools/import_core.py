@@ -161,6 +161,26 @@ def original_contracts(declarations):
     assert not by_key, by_key
     return ("\n".join(lines[:1]+sorted(lines[1:]))+"\n").encode()
 
+def throwable_members(top, members):
+    """Retain overloads even when the type itself is implemented by the compiler."""
+    with (ROOT/"docs/stdlib-2.5.0/expect-all.csv").open(encoding="utf-8-sig", newline="") as source:
+        contracts = {r["声明链接"]: r["ID"] for r in csv.DictReader(source)}
+    classes = {(t["path"], t["name"]): contracts[github(t)] for t in top
+               if t["pkg"] == "kotlin" and t["kind"] == "class" and "expect" in t["flags"]
+               and (t["path"] in ("commonMain/kotlin/ExceptionsH.kt", "commonMain/kotlin/Throwable.kt")
+                    or t["layer"] == "nativeWasmMain" and t["name"] == "OutOfMemoryError")}
+    rows = []
+    for group in members.values():
+        for m in group:
+            contract = classes.get((m["path"], m["parent"]))
+            if contract:
+                rows.append((contract, m["parent"], m["kind"], ",".join(m["params"]), signature(m),
+                             m["repoPath"], m["line"]))
+    assert set(classes.values()) == {row[0] for row in rows}
+    header = "id\towner\tkind\tparameters\tsignature\tupstream_path\tupstream_line\n"
+    return (header + "".join("\t".join(map(str, row)) + "\n"
+                            for row in sorted(rows, key=lambda r: (r[0], r[-1])))).encode()
+
 def main(check):
     files, top, members = parse()
     with (ROOT/"docs/stdlib-2.5.0/verified.csv").open(encoding="utf-8-sig") as stream:
@@ -210,6 +230,8 @@ def main(check):
                 and d["name"] in {"checkBoundsIndexes","checkRangeIndexes"}):
                 groups[d["path"]].append(d)
     for t in top:
+        if t["layer"] == "nativeWasmMain" and t["pkg"] == "kotlin" and t["name"] == "assert":
+            groups[t["path"]].append(t)
         if t["layer"] in ("nativeMain","nativeWasmMain") and t["name"]=="OutOfMemoryError":
             groups[t["path"]].append(t)
         if t["layer"]=="nativeMain" and t["path"].endswith("/text/Strings.kt") and t["name"] in {"compareToIgnoreCase","unsafeRangeEqualsIgnoreCase"}:
@@ -248,6 +270,9 @@ def main(check):
                 "// Original: "+source+" @ "+COMMIT+"\n"+part(0,inventory[path]["declarations"][0]["start"]).rstrip()+"\n")
         # Imports of the omitted C++ intrinsics cannot enter the bootstrap frontend.
         text = re.sub(r"^import kotlin\.(native\.internal\.|experimental\.ExperimentalNativeApi).*\n","",text,flags=re.M)
+        if source.endswith("/kotlin/Assertions.kt"):
+            # Only the omitted Native assertion-mode intrinsics use this annotation.
+            text = text.replace("import kotlin.internal.UsedFromCompilerGeneratedCode\n", "")
         for d in sorted(ds,key=lambda x:x["start"]):
             text+="\n"
             line=text.count("\n")+d["line"]-part(0,d["start"]).count("\n")
@@ -269,6 +294,7 @@ def main(check):
         expected[CORE/"src"/dest]=text.encode()
     expected[CORE/"upstream/origins.tsv"]=("\n".join(index)+"\n").encode()
     expected[CORE/"upstream/contracts.tsv"]=original_contracts(declarations)
+    expected[CORE/"upstream/throwables.tsv"]=throwable_members(top, members)
     for notice in ["LICENSE.txt","NOTICE.txt","COPYRIGHT.txt"]:
         expected[CORE/"upstream"/notice]=(SRC/"repo/license"/notice).read_bytes()
     for p,data in expected.items():
